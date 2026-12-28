@@ -1,0 +1,28 @@
+FixSomeBits NoBitsLeft
+Copyright (c) 2026 Markus Debus
+https://github.com/fixsomebits/NoBitsLeft
+Contact: info@fixsomebits.net
+
+This program is free software: you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by the Free
+Software Foundation, either version 3 of the License, or (at your option)
+any later version. See the file LICENSE.
+
+Additional term pursuant to section 7(b) of the GNU GPL version 3:
+
+  Redistributions and modified versions must retain the above copyright
+  notice and the following attribution in the program's "About" window and
+  in its documentation:
+
+    "Based on FixSomeBits NoBitsLeft by Markus Debus,
+     https://github.com/fixsomebits/NoBitsLeft"
+
+
+Third-party software in the programs (license texts: third-party-licenses.txt):
+
+  All programs:           JSON for Modern C++, Copyright (c) 2013-2023 Niels Lohmann (MIT);
+                          GCC runtime libraries (GPL with GCC Runtime Library Exception)
+  Graphical interface:    wxWidgets (wxWindows Library Licence 3.1) with libpng, zlib,
+                          Expat, NanoSVG and PCRE2
+  Windows:                mingw-w64 runtime with winpthreads
+  Linux command line:     GNU C Library (LGPL 2.1 or later)

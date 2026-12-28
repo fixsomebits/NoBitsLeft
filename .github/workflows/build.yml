@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Builds everything on every push, runs the unit tests and keeps the packages as artifacts.
+# No drives are harmed: the runners only test against constructed /sys trees and image files.
+name: Build
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install MinGW-w64 and GTK
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-mingw-w64-x86-64-posix zip libgtk-3-dev
+      - name: Build and test
+        run: |
+          export CXX=x86_64-w64-mingw32-g++-posix WINDRES=x86_64-w64-mingw32-windres
+          sh build.sh
+      - name: wxWidgets from the cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            out/wx/win
+            out/wx/lin
+          key: wx-${{ runner.os }}-24.04-${{ hashFiles('tools/build-wx.sh') }}
+      - name: Build wxWidgets (only if it is not in the cache)
+        run: |
+          if [ ! -x out/wx/win/bin/wx-config ] || [ ! -x out/wx/lin/bin/wx-config ]; then
+            WXCXX=x86_64-w64-mingw32-g++-posix WXCC=x86_64-w64-mingw32-gcc-posix sh tools/build-wx.sh
+          fi
+      - name: Build the GUI
+        run: |
+          export CXX=x86_64-w64-mingw32-g++-posix WINDRES=x86_64-w64-mingw32-windres
+          sh build-gui.sh
+      - name: Package
+        run: sh package.sh
+      - uses: actions/upload-artifact@v5
+        with:
+          name: NoBitsLeft
+          path: |
+            out/NoBitsLeft-*.zip
+            out/NoBitsLeft-*.tar.gz
+          if-no-files-found: error
+
+  # Lets everybody check that the Linux package was built here, from this source code:
+  #   gh attestation verify NoBitsLeft-<version>-linux-x64.tar.gz -R fixsomebits/NoBitsLeft
+  # The Windows package is left out: its programs get a real signature after the build, which changes them.
+  # This is a job of its own, so that no build script ever gets hold of the right to sign.
+  # GitHub offers it for public repositories only, a private one skips it
+  attest:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && !github.event.repository.private
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: NoBitsLeft
+          path: out
+      - uses: actions/attest@v4
+        with:
+          subject-path: out/NoBitsLeft-*-linux-x64.tar.gz
