@@ -252,7 +252,7 @@ struct Row {
   std::string health() const { const std::string l = d.contains("health") ? S(str(d["health"], "level")) : ""; return has_text("health." + l) ? l : "unknown"; }
   bool in_database() const { return d.contains("health") && !str(d["health"], "family").empty(); }
   wxString health_text() const { return tr_args("health." + health(), {}); }
-  int health_rank() const { const std::string h = health(); return h == "bad" ? 0 : h == "caution" ? 1 : h == "unknown" ? 2 : 3; }
+  int health_rank() const { const std::string h = health(); return h == "bad" ? 0 : h == "caution" ? 1 : h == "good" ? 3 : 2; }
   wxString health_reasons(const wxString & bullet) const
   {
     wxString t;
@@ -264,8 +264,15 @@ struct Row {
     wxString t;
     if (!d.contains("health")) return t;
     const json & h = d["health"];
+    // The reasons above have already told some of the numbers
+    auto said = [&](const std::string & k) {
+      static const std::pair<const char *, const char *> SAME[] = { { "h_reallocated", "reallocated" }, { "h_pending", "pending" }, { "h_uncorrectable", "uncorrectable" }, { "h_media", "media_errors" },
+        { "h_worn", "wear" }, { "h_worn_out", "wear" }, { "h_hot", "temperature" }, { "h_spare", "spare" } };
+      for (const auto & m : h.value("findings", json::array())) for (const auto & x : SAME) if (k == x.second && str(m, "code") == x.first) return true;
+      return false;
+    };
     for (const char * k : { "hours", "written", "wear", "spare", "temperature", "reallocated", "pending", "uncorrectable", "media_errors" })
-      if (h.contains(k)) {
+      if (h.contains(k) && !said(k)) {
         const wxString x = tr_args(std::string("fact.") + k, { !strcmp(k, "written") ? size_text(num(h, k)) : wxString::Format("%llu", (unsigned long long)num(h, k)) });
         t += (t.empty() ? "" : "\n") + bullet + x.Left(1).Upper() + x.Mid(1);
       }
@@ -1335,6 +1342,7 @@ private:
   struct Erased { DoneDialog::Line line; json result; bool hard_disk; uint64_t size; };
   std::map<wxString, Erased> erased_;
   bool broken_off_ = false;              // a drive was cancelled in the middle of it: no big words then
+  bool complete_ = false;                // the next list has to wait for the health of all drives
   bool outdated_ = false;                // a drive has changed since the list was ordered
   bool late_idle_ = false;               // finished while a dialog was open
   json late_list_;
@@ -2393,7 +2401,8 @@ private:
     outdated_ = false;
     SetStatusText(tr("bar.reading"));
     send_language();
-    client_.send({ { "cmd", "list" } });
+    // Slow drives tell their health later. Only after an update of the database somebody waits for all of it
+    client_.send({ { "cmd", "list" }, { "health", complete_ ? "complete" : "later" } });
     update_state();
   }
 
@@ -2424,7 +2433,7 @@ private:
 
   void on_end(const wxString & why)
   {
-    connected_ = reading_ = napping_ = run_ = late_idle_ = false;
+    connected_ = reading_ = napping_ = run_ = late_idle_ = complete_ = false;
     updating_ = 0;
     late_list_ = json();
     orders_.clear();
@@ -2475,6 +2484,7 @@ private:
       reading_ = false;
       if (outdated_) { refresh(); return; }      // on its way while a drive was finished: it may show the time before
       SetStatusText("");
+      complete_ = false;
       set_list(j);
       if (after_list_) CallAfter([f = std::move(after_list_)] { f(); });
       after_list_ = nullptr;
@@ -2482,6 +2492,14 @@ private:
       else if (ask_held_) { ask_held_ = false; CallAfter([this] { ask_held(); }); }
       else if (!offered_) { offered_ = true; CallAfter([this] { offer_unfreeze(); }); }
       weekly_update();
+    } else if (e == "health") {
+      auto fits = [&](const json & d) { return str(d, "id") == str(j, "drive") && str(d, "fp") == str(j, "fp"); };
+      if (late_list_.contains("drives")) for (auto & d : late_list_["drives"]) if (fits(d)) d["health"] = j["health"];
+      if (r && fits(r->d)) {
+        r->d["health"] = j["health"];
+        if (filter_->GetSelection() >= (int)FILTER_HEALTH) refill();
+        else { row_changed(r); detail_changed(r); }
+      }
     } else if (e == "accepted") {
       orders_.erase((int)num(j, "tag"));
     } else if (e == "started" && r) {
@@ -2562,7 +2580,7 @@ private:
         // may mean something else. Drives that are busy get their turn when they are done
         if (how == 1) {
           std::map<wxString, std::pair<bool, bool>> before;
-          for (const auto & y : rows_) before[y->model() + "|" + y->serial() + "|" + y->id] = { y->in_database(), y->health() != "unknown" };
+          for (const auto & y : rows_) if (y->health() != "reading") before[y->model() + "|" + y->serial() + "|" + y->id] = { y->in_database(), y->health() != "unknown" };
           after_list_ = [this, t, before, first = std::move(after_list_)] {
             if (first) first();
             wxString now;
@@ -2574,6 +2592,7 @@ private:
             tell(this, t + "\n\n" + (now.empty() ? tr("db.rechecked") : tr("db.recognised") + now));
           };
         }
+        complete_ = how == 1;
         if (reading_) outdated_ = true; else refresh();
         return;
       }

@@ -29,9 +29,21 @@ std::string health_text(Health::Level l)
   return l == Health::Good ? L("good", "gut") : l == Health::Caution ? L("caution", "Vorsicht") : l == Health::Bad ? L("bad", "schlecht") : L("unknown", "unbekannt");
 }
 
-std::vector<std::string> health_facts(const Health & h)
+std::vector<std::string> health_facts(const Health & x, bool all)
 {
   std::vector<std::string> r;
+  Health h = x;
+  for (const auto & f : x.findings) {
+    if (all) break;
+    const std::string & c = f.text.code;
+    if (c == "h_reallocated") h.reallocated = -1;
+    else if (c == "h_pending") h.pending = -1;
+    else if (c == "h_uncorrectable") h.uncorrectable = -1;
+    else if (c == "h_media") h.media_errors = -1;
+    else if (c == "h_worn" || c == "h_worn_out") h.wear = -1;
+    else if (c == "h_hot") h.temperature = -1;
+    else if (c == "h_spare") h.spare = -1;
+  }
   if (h.hours >= 0) r.push_back(fmt(L("Power-on hours: %lld", "Betriebsstunden: %lld"), (long long)h.hours));
   if (h.written >= 0) r.push_back(fmt(L("Data written: %s", "Geschriebene Daten: %s"), size_str((uint64_t)h.written).c_str()));
   if (h.wear >= 0) r.push_back(fmt(L("Life time used up: %d %%", "Abnutzung: %d %%"), h.wear));
@@ -178,7 +190,9 @@ Health rate_ata(const AtaHealthData & x, const DriveInfo & db, unsigned rpm, uns
         else if (!f.no_worst && a[4] <= limit) add(h, Health::Caution, Msg("h_attr_past", fmt(L("The value %s was at its limit in the past.", "Der Wert %s hatte seine Grenze früher schon erreicht."), title.c_str()), { title }));
       }
       if (f.no_value) continue;
-      // The same guesses as smartctl
+      // The same guesses as smartctl, but only for models that somebody has had a look at. There are SSDs that say
+      // 100 for everything, forever, and "0 % used up" after 22000 hours is not information
+      if (!db.known) continue;
       static const std::regex SPARE("Reallocated_Sector_C.*|Retired_Block_C.*|(Remain.*_)?Spare_Blocks(_(Avail|Remain).*)?"), WEAR("SSD_Life_Left.*|Wear_Leveling.*");
       if ((id == 5 || id == 17 || id >= 100) && std::regex_match(name, SPARE)) { spare = std::min<int>(a[3], 100); spare_limit = limit > 0 && limit < 50 ? limit : 0; }
       else if (id >= 100 && std::regex_match(name, WEAR)) h.wear = a[3] <= 100 ? 100 - a[3] : 0;
@@ -225,6 +239,8 @@ Health rate_ata(const AtaHealthData & x, const DriveInfo & db, unsigned rpm, uns
   if (h.uncorrectable > 0) add_n(h, Health::Caution, "h_uncorrectable", L("Sectors with errors that could not be corrected", "Sektoren mit nicht korrigierbaren Fehlern"), h.uncorrectable);
   if (spare >= 0 && spare_limit && spare < spare_limit)
     add(h, Health::Bad, Msg("h_spare", fmt(L("Spare blocks left: %d %%, less than the limit of %d %%", "Reserve: %d %%, weniger als die Grenze von %d %%"), spare, spare_limit), { std::to_string(spare), std::to_string(spare_limit) }));
+  if (rpm == 1 && !db.known && h.wear < 0)
+    add(h, Health::Good, Msg("h_unlisted", L("This model is not in the drive database. So its wear and some other values are not known.", "Dieses Modell steht nicht in der Laufwerksdatenbank. Abnutzung und manche anderen Werte sind daher nicht bekannt.")));
   if (rpm == 1) h.spare = spare;                  // of a hard disk this number says nothing to anybody
   if (x.values && (x.data[363] >> 4) >= 3 && (x.data[363] >> 4) <= 8) selftest(h);
   wear_and_heat(h, heat_limit);
@@ -360,7 +376,7 @@ static Health ask(const Drive & d)
     if (fits || !d.ata.ok) return h;
   }
   if (d.ata.ok) return ask_ata(d);
-  return unknown(Msg("h_usb", L("The USB device does not pass on health data, or NoBitsLeft does not know how to ask it.", "Das USB-Gerät gibt keine Zustandsdaten weiter, oder NoBitsLeft weiß nicht, wie es zu fragen ist.")));
+  return unknown(Msg("h_usb", L("The USB device does not pass on health data, or NoBitsLeft does not know how to ask it.", "Das USB-Gerät gibt keine Zustandsdaten weiter, oder NoBitsLeft weiß nicht, wie sie abzufragen sind.")));
 }
 
 // Whatever goes wrong here must not spoil an erase that has worked

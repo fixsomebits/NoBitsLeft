@@ -240,6 +240,8 @@ nav ul{columns:2;padding-left:1.2rem}@media(max-width:600px){nav ul{columns:1}}@
 <ul>
 <li><strong>It is only a hint.</strong> It never changes how a drive is erased, nor the result. "Good" does not mean "erased", and a good drive can fail tomorrow.</li>
 <li><strong>Before and after:</strong> the erase report shows both. <em>Pending</em> sectors usually disappear after overwriting, because the drive has written them again or replaced them. That is normal. More <em>reallocated</em> sectors mean that the drive has found more defects: it is getting old.</li>
+<li>Drives that are slow to answer, e.g. in a USB adapter, first show <em>reading …</em>. The values appear as soon as the drive has answered. If you start to check or erase such a drive before that, NoBitsLeft waits for the answer first.</li>
+<li>Some values are missing? Then the drive does not report them, or its model is not in the <a href="#database">drive database</a>. NoBitsLeft leaves them out instead of guessing.</li>
 <li>Reading these records changes nothing on the drive. No self-test is started, and a drive that is being erased or checked is left in peace.</li>
 <li>NVMe drives in USB adapters are only asked if NoBitsLeft knows the chip for certain (JMicron, ASMedia, Realtek). The wrong question can make some adapters hang.</li>
 <li>All values and self-tests: use <a href="https://github.com/fixsomebits/DriveToolbox">DriveToolbox</a>.</li>

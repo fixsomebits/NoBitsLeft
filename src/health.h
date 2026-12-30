@@ -22,7 +22,8 @@ struct Health {
 };
 const char * health_name(Health::Level l);          // "good", "caution", "bad", "unknown"
 std::string health_text(Health::Level l);           // for people
-std::vector<std::string> health_facts(const Health & h);   // "Power-on hours: 1234" ...
+// "Power-on hours: 1234" ...; all: also what the findings have said already
+std::vector<std::string> health_facts(const Health & h, bool all = true);
 
 // Never while the drive is being erased, overwritten or checked: the caller sees to that
 Health read_health(const Drive & d);

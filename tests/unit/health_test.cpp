@@ -140,6 +140,11 @@ static void test_ata()
   // Wear: from the name in the database, unless the drive has the real thing
   h = rate_ata(ata({ { 177, 8, 8, 0, 900 } }), *db_drive("Samsung SSD 860 EVO 500GB", "RVT01B6Q", 1), 1, 512);
   CHECK(h.wear == 92 && h.level == Health::Caution);
+  // Seen on a real SSD that nobody knows: 100 for everything after 22000 hours. That is not "0 % used up"
+  h = rate_ata(ata({ { 5, 100, 100, 10, 0 }, { 9, 100, 100, 10, 22163 }, { 177, 100, 100, 10, 0 }, { 194, 100, 100, 10, 42 }, { 241, 100, 100, 10, 17204 } }), *none, 1, 512);
+  CHECK(h.level == Health::Good && h.wear == -1 && h.spare == -1 && h.written == -1 && h.hours == 22163 && h.temperature == 42 && has(h, "h_unlisted", Health::Good));
+  h = rate_ata(ata({ { 5, 99, 99, 10, 8 }, { 231, 90, 90, 0, 10 } }), *ssd, 1, 512);
+  CHECK(h.wear == 10 && h.spare == 99 && health_facts(h).size() == 3 && health_facts(h, false).size() == 2);      // nothing twice
   x = ata({ { 177, 8, 8, 0, 900 }, { 9, 90, 90, 0, 5 } });
   x.pages = { page(7, { { 8, { 12 } } }), page(1, { { 0x10, { 0x10, 0x27 } }, { 0x18, { 0, 0, 0, 1 } } }), page(5, { { 0x08, { 41 } }, { 0x58, { 70 } } }) };
   h = rate_ata(x, *db_drive("Samsung SSD 860 EVO 500GB", "RVT01B6Q", 1), 1, 512);

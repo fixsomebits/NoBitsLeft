@@ -162,7 +162,9 @@ Health demo_health(const Drive & d)
   attr(197, 100, 0, dying ? 112 : weak && !erased ? 8 : 0);
   attr(198, 100, 0, dying ? 112 : 0);
   if (f.kind != SATA_HDD) attr(177, 100 - d.num % 7, 0, 40);
-  return rate_ata(x, *db_drive(f.model, "DEMO1.0", d.ata.rpm), d.ata.rpm, 512);
+  // One of the SSDs is a stranger, the others pretend to be somebody
+  const bool known = f.kind != SATA_HDD && f.special != 4;
+  return rate_ata(x, *db_drive(known ? "Samsung SSD 860 EVO 250GB" : f.model, "DEMO1.0", d.ata.rpm), d.ata.rpm, 512);
 }
 
 // What the demo drives have on them. Without volumes most are empty, one was crypto erased once upon a time

@@ -8,6 +8,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <deque>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -76,25 +77,28 @@ static std::map<std::string, Health> g_health;      // by fingerprint
 static std::set<std::string> g_stuck;
 static std::string stuck_name(const Drive & d) { return std::to_string(d.num) + "|" + norm(d.winserial); }
 
+// A drive that has other things to do is not asked. true: h is all there is to say about it
+static bool not_to_be_asked(const Drive & d, Health & h)
+{
+  const bool working = is_working(d.num);
+  std::lock_guard<std::mutex> g(g_health_mx);
+  if (working) {
+    const auto x = g_health.find(fingerprint(d));
+    if (x != g_health.end()) h = x->second;
+    return true;
+  }
+  if (!g_stuck.count(stuck_name(d))) return false;
+  h.findings.push_back({ Health::Unknown, Msg("h_busy", L("Not asked, because the drive may still be busy with the last erase.", "Nicht abgefragt, weil das Laufwerk evtl. noch mit dem letzten Löschen beschäftigt ist.")) });
+  return true;
+}
+
 std::vector<Health> list_health(const std::vector<Drive> & ds, bool demo)
 {
   std::vector<Health> r(ds.size());
   std::vector<std::thread> th;
   for (size_t i = 0; i < ds.size(); i++) {
     if (demo) { r[i] = demo_health(ds[i]); continue; }
-    if (is_working(ds[i].num)) {
-      std::lock_guard<std::mutex> g(g_health_mx);
-      const auto x = g_health.find(fingerprint(ds[i]));
-      if (x != g_health.end()) r[i] = x->second;
-      continue;
-    }
-    {
-      std::lock_guard<std::mutex> g(g_health_mx);
-      if (g_stuck.count(stuck_name(ds[i]))) {
-        r[i].findings.push_back({ Health::Unknown, Msg("h_busy", L("Not asked, because the drive may still be busy with the last erase.", "Nicht abgefragt, weil das Laufwerk evtl. noch mit dem letzten Löschen beschäftigt ist.")) });
-        continue;
-      }
-    }
+    if (not_to_be_asked(ds[i], r[i])) continue;
     auto ask = [&r, &ds, i] { try { r[i] = read_health(ds[i]); } catch (...) {} };
     try { th.emplace_back(ask); } catch (...) { ask(); }
   }
@@ -105,6 +109,90 @@ std::vector<Health> list_health(const std::vector<Drive> & ds, bool demo)
   g_health.swap(now);
   return r;
 }
+
+// Some drives take their time to answer, above all those behind a USB adapter. The list does not wait for them:
+// what is missing follows drive by drive. But nobody else may talk to a drive as long as it is being asked, because
+// some adapters need several commands in a row for one question. So whoever wants a drive has to wait for it here
+class HealthReader {
+public:
+  ~HealthReader() { join(); }
+
+  // Starts asking. The threads are silent until announce() has been called
+  void start(const std::vector<Drive> & ds, bool demo)
+  {
+    join();
+    r_.assign(ds.size(), Health());
+    fp_.clear();
+    id_.clear();
+    announced_ = false;
+    std::vector<size_t> todo;
+    std::set<std::string> there;
+    for (size_t i = 0; i < ds.size(); i++) {
+      fp_.push_back(fingerprint(ds[i]));
+      id_.push_back(ds[i].short_id());
+      there.insert(fp_[i]);
+      if (demo) r_[i] = demo_health(ds[i]);       // here, because the demo drives change now and then
+      else if (not_to_be_asked(ds[i], r_[i])) continue;
+      todo.push_back(i);
+    }
+    {
+      std::lock_guard<std::mutex> g(g_health_mx);
+      for (auto x = g_health.begin(); x != g_health.end();) if (there.count(x->first)) ++x; else x = g_health.erase(x);
+    }
+    { std::lock_guard<std::mutex> g(m_); for (size_t i : todo) reading_.insert({ i, ds[i].num }); }
+    for (size_t i : todo) {
+      auto ask = [this, d = ds[i], i, demo] {
+        Health h;
+        if (demo) { h = r_[i]; sleep_ms(100 * (d.num % 20)); }
+        else try { h = read_health(d); } catch (...) {}
+        { std::lock_guard<std::mutex> g(g_health_mx); g_health[fp_[i]] = h; }
+        std::lock_guard<std::mutex> g(m_);
+        r_[i] = h;
+        reading_.erase(i);
+        if (announced_) send({ { "event", "health" }, { "drive", id_[i] }, { "fp", fp_[i] }, { "health", health_json(h) } });
+        cv_.notify_all();
+      };
+      try { th_.emplace_back(ask); } catch (...) { ask(); }
+    }
+  }
+
+  // Gives them a moment, then calls f with what is known. Everything else follows as an event, and never before f is done
+  void announce(unsigned ms, const std::function<void(const std::vector<json> &)> & f)
+  {
+    std::unique_lock<std::mutex> g(m_);
+    cv_.wait_for(g, std::chrono::milliseconds(ms), [this] { return reading_.empty(); });
+    std::vector<json> v;
+    for (size_t i = 0; i < r_.size(); i++) {
+      if (!reading_.count(i)) { v.push_back(health_json(r_[i])); continue; }
+      json j = { { "level", "reading" } };
+      std::lock_guard<std::mutex> h(g_health_mx);
+      const auto x = g_health.find(fp_[i]);
+      if (x != g_health.end()) j = health_json(x->second);      // from the last time
+      j["reading"] = true;
+      v.push_back(j);
+    }
+    f(v);
+    announced_ = true;
+  }
+
+  // Until nobody asks this drive any more; -1: any drive
+  void wait(int num)
+  {
+    std::unique_lock<std::mutex> g(m_);
+    cv_.wait(g, [&] { for (const auto & x : reading_) if (num < 0 || x.second == num) return false; return true; });
+  }
+
+private:
+  std::mutex m_;
+  std::condition_variable cv_;
+  std::vector<std::thread> th_;
+  std::vector<Health> r_;
+  std::vector<std::string> fp_, id_;
+  std::map<size_t, int> reading_;         // place in the list, number of the drive
+  bool announced_ = false;
+  void join() { for (auto & t : th_) t.join(); th_.clear(); }
+};
+static HealthReader & health_reader() { static HealthReader r; return r; }
 
 std::string database_text(const DbUpdate & u)
 {
@@ -118,7 +206,7 @@ std::string database_text(const DbUpdate & u)
   return L("The drive database could not be downloaded: ", "Die Laufwerksdatenbank konnte nicht heruntergeladen werden: ") + u.detail;
 }
 
-static json drive_json(const Drive & d, const Health & h, bool pe)
+static json drive_json(const Drive & d, const json & health, bool pe)
 {
   Plan p = make_plan(d, pe);
   json j = { { "id", d.short_id() }, { "fp", fingerprint(d) }, { "label", d.label() }, { "model", d.name() }, { "serial", d.serial() },
@@ -157,7 +245,7 @@ static json drive_json(const Drive & d, const Health & h, bool pe)
   j["alternatives"] = msgs(p.alternatives);
   j["refused"] = msgs(refusal_reasons(d));
   j["capabilities"] = capability_lines(d);
-  j["health"] = health_json(h);
+  j["health"] = health;
   return j;
 }
 
@@ -333,6 +421,7 @@ private:
         t->state = Task::Running;
         if (!demo_) set_working(t->d, true);
       }
+      health_reader().wait(t->d.num);
       send({ { "event", "started" }, { "drive", t->id } });
       out_thread_begin(t->id);
       progress_slot(&t->progress);
@@ -540,7 +629,7 @@ private:
       if (known) {
         const Health h = r.have_health_after ? r.health_after : demo_ ? demo_health(now) : read_health(now);
         if (!demo_) { std::lock_guard<std::mutex> g(g_health_mx); g_health[fingerprint(now)] = h; }
-        j["now"] = drive_json(now, h, is_winpe());
+        j["now"] = drive_json(now, health_json(h), is_winpe());
       }
     }
     if (!t.no_report && !demo_) {
@@ -571,13 +660,16 @@ static void send_hello(bool demo)
          { "winpe", is_winpe() }, { "admin", demo || os_is_admin() }, { "demo", demo }, { "database", db_version() } });
 }
 
-static std::vector<Drive> send_list(bool demo, bool busy = false)
+static json drive_json(const Drive & d, const Health & h, bool pe) { return drive_json(d, health_json(h), pe); }
+
+// wait_ms < 0: the list comes when it is complete
+static std::vector<Drive> send_list(bool demo, bool busy = false, int wait_ms = -1)
 {
   std::vector<Drive> ds = demo ? demo_drives() : list_drives();
   const bool pe = is_winpe();
   json a = json::array();
-  const std::vector<Health> h = list_health(ds, demo);
-  for (size_t i = 0; i < ds.size(); i++) a.push_back(drive_json(ds[i], h[i], pe));
+  if (wait_ms >= 0) health_reader().start(ds, demo);
+  else { const std::vector<Health> h = list_health(ds, demo); for (size_t i = 0; i < ds.size(); i++) a.push_back(drive_json(ds[i], h[i], pe)); }
   json j = { { "event", "drives" }, { "drives", a }, { "empty_slots", demo ? std::vector<std::string>() : disks_without_media() } };
   std::vector<Msg> notes;
   if (!demo && !windows_location_problem().empty()) notes.push_back(Msg("system_unknown", windows_location_problem()));
@@ -585,7 +677,12 @@ static std::vector<Drive> send_list(bool demo, bool busy = false)
   if (!n.empty()) notes.push_back(n);
   j["notes"] = msgs(notes);
   j["busy"] = busy;
-  send(j);
+  if (wait_ms < 0) { send(j); return ds; }
+  health_reader().announce((unsigned)wait_ms, [&](const std::vector<json> & h) {
+    for (size_t i = 0; i < ds.size(); i++) a.push_back(drive_json(ds[i], h[i], pe));
+    j["drives"] = a;
+    send(j);
+  });
   return ds;
 }
 
@@ -611,7 +708,7 @@ static std::shared_ptr<Task> parse_task(const json & x, const std::vector<Drive>
   // Only this drive is asked who it is. The others may be busy
   if (demo) t->d = *d;
   else if (is_working(d->num)) throw BadRequest{ "busy", t->id };
-  else if (!reread_drive(*d, t->d)) throw BadRequest{ "unknown_drive", t->id };
+  else if (health_reader().wait(d->num), !reread_drive(*d, t->d)) throw BadRequest{ "unknown_drive", t->id };
   if (t->d.short_id() != t->id || fingerprint(t->d) != fp) throw BadRequest{ "drive_replaced", t->id };
   const std::string level = x.value("verify", check ? "auto" : level_name(DEFAULT_LEVEL));
   t->smart = check && level == "auto";
@@ -727,8 +824,11 @@ int api_serve(bool demo)
       // wait for the answer
       if (!demo && w.idle()) none_working();
       if (cmd == "list") {
+        const std::string health = q.value("health", "complete");
+        if (health != "complete" && health != "later") throw BadRequest{ "bad_request", "health" };
+        health_reader().wait(-1);
         Worker::Hold h(w);
-        known = send_list(demo, !w.idle());
+        known = send_list(demo, !w.idle(), health == "later" ? 500 : -1);
         continue;
       }
       // A nap would interrupt the others, and texts in two languages in one report help nobody
@@ -739,6 +839,7 @@ int api_serve(bool demo)
         if (s < 5 || s > 600) throw BadRequest{ "bad_request", "seconds: 5-600" };
         SleepResult sr;
         int frozen = 0, rc = 0;
+        health_reader().wait(-1);
         if (demo) { sleep_ms(3000); sr.slept = s; demo_unfreeze(); }
         else rc = run_unfreeze((unsigned)s, sr, frozen);
         send({ { "event", "unfreeze" }, { "ok", rc == 0 }, { "slept", (int)(sr.slept + 0.5) }, { "early", sr.early }, { "still_frozen", frozen }, { "error", sr.err } });
@@ -783,6 +884,7 @@ int api_serve(bool demo)
   // finished, reports included. A half-erased drive helps nobody
   reader.join();
   w.wait();
+  health_reader().wait(-1);
   return 0;
 }
 

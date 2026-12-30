@@ -61,6 +61,35 @@ check("hard disks", {k for k, d in by.items() if d["hard_disk"]} == {k for k in 
 check("frozen, but sanitize works", "frozen" in by["DEMO-SA-0007"]["flags"] and by["DEMO-SA-0007"]["own_erase"] and [x["code"] for x in by["DEMO-SA-0007"]["notes"] if x["code"].startswith("frozen")] == ["frozen_harmless"] and not by["DEMO-SA-0007"]["alternatives"], by["DEMO-SA-0007"])
 check("frozen matters", not by["DEMO-SA-0007"]["frozen_matters"] and by["DEMO-SA-0008"]["frozen_matters"])
 check("frozen", "frozen" in by["DEMO-SA-0008"]["flags"] and "frozen" in [x["code"] for x in by["DEMO-SA-0008"]["notes"]])
+k = Nbl("--lang", "de")
+k.send({"cmd": "list"})
+k.wait("drives")
+k.send({"cmd": "list", "health": "later"})
+later = {d["id"]: d for d in k.wait("drives")["drives"]}
+slow = {i for i, d in later.items() if d["health"].get("reading")}
+check("health later", 5 < len(slow) < 24, slow)
+# An order for a drive that is still being asked has to wait for the answer
+x = by["DEMO-SA-0016"] if "DEMO-SA-0016" in by else [d for d in ds if d["id"] in slow][-1]
+k.send({"cmd": "check", "drives": [{"id": x["id"], "fp": x["fp"], "verify": "quick"}]})
+order = []
+while len([e for e in order if e["event"] == "health"]) < len(slow) or not any(e["event"] == "started" for e in order):
+    e = k.q.get(timeout=30)
+    order.append(e)
+    if e["event"] == "health":
+        later[e["drive"]]["health"] = e["health"]
+        check("health event", e["drive"] in slow and e["fp"] == later[e["drive"]]["fp"], e)
+pos = lambda ev: [i for i, e in enumerate(order) if e["event"] == ev and e.get("drive") == x["id"]]
+check("order waits for the answer", x["id"] not in slow or pos("health")[0] < pos("started")[0], [(e["event"], e.get("drive")) for e in order])
+check("health later is the same", {i: d["health"] for i, d in later.items()} == {d["id"]: d["health"] for d in ds})
+k.wait("idle")
+k.p.stdin.close()
+m = Nbl()
+m.send({"cmd": "list", "health": "later"})
+check("nothing known yet", {d["health"]["level"] for d in m.wait("drives")["drives"] if d["health"].get("reading")} == {"reading"})
+m.p.stdin.close()
+check("ends while drives are being asked", m.p.wait(20) == 0)
+n.send({"cmd": "list", "health": "never"})
+n.wait("error", code="bad_request")
 health = {k: d["health"]["level"] for k, d in by.items()}
 check("health", health["DEMO-NV-0002"] == "good" and health["DEMO-HD-0018"] == "caution" and health["DEMO-NV-0005"] == "caution" and health["DEMO-HD-0019"] == "bad" and health["DEMO-US-0022"] == "unknown", health)
 check("health: reasons", all(d["health"]["findings"] for d in ds if d["health"]["level"] != "good") and all(x["code"] and x["level"] for d in ds for x in d["health"]["findings"]))

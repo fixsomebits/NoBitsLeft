@@ -158,7 +158,7 @@ static int cmd_info(const Drive & d)
   const Health h = read_health(d);
   out("  %s %s\n", pad(L("Health:", "Zustand:"), 22).c_str(), health_text(h.level).c_str());
   for (const auto & f : h.findings) out("    - %s\n", f.text.c_str());
-  for (const auto & l : health_facts(h)) out("    %s\n", l.c_str());
+  for (const auto & l : health_facts(h, false)) out("    %s\n", l.c_str());
   out("  %s\n", L("Erase functions of the drive:", "Löschfunktionen des Laufwerks:"));
   for (const auto & l : capability_lines(d)) out("    %s\n", l.c_str());
   out("  %s%s\n", L("Plan (in this order):", "Plan (in dieser Reihenfolge):"), pe ? " [WinPE]" : "");
