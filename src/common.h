@@ -2,6 +2,7 @@
 // NoBitsLeft - common helpers: the junk drawer every C++ project ends up with
 // Copyright (c) 2026 Markus Debus
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -27,7 +28,7 @@ constexpr bool ON_WINDOWS = false;
 // that one, and --lang beats both. For a third language, turn g_de into an enum, give L() one
 // more parameter, and let the compiler show you every text that still needs a translation
 bool set_language(const std::string & code);   // "en", "de"; false: we do not speak that (yet)
-extern bool g_de;
+extern std::atomic<bool> g_de;
 inline const char * L(const char * en, const char * de) { return g_de ? de : en; }
 
 // A text for humans with a code for machines. It is a std::string wearing a name badge, so

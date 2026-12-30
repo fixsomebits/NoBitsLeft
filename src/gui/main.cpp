@@ -248,6 +248,25 @@ struct Row {
 
   wxString model() const { return str(d, "model"); }
   wxString serial() const { return str(d, "serial"); }
+  // What the drive says about itself, and what NoBitsLeft makes of it. Only a hint
+  std::string health() const { const std::string l = d.contains("health") ? S(str(d["health"], "level")) : ""; return has_text("health." + l) ? l : "unknown"; }
+  wxString health_text() const { return tr_args("health." + health(), {}); }
+  int health_rank() const { const std::string h = health(); return h == "bad" ? 0 : h == "caution" ? 1 : h == "unknown" ? 2 : 3; }
+  wxString health_reasons(const wxString & bullet) const
+  {
+    wxString t;
+    if (d.contains("health")) for (const auto & m : d["health"].value("findings", json::array())) t += (t.empty() ? "" : "\n") + bullet + msg_text(m);
+    return t;
+  }
+  wxString health_facts() const
+  {
+    wxString t;
+    if (!d.contains("health")) return t;
+    const json & h = d["health"];
+    for (const char * k : { "hours", "written", "wear", "spare", "temperature", "reallocated", "pending", "uncorrectable", "media_errors" })
+      if (h.contains(k)) t += (t.empty() ? "" : "; ") + tr_args(std::string("fact.") + k, { !strcmp(k, "written") ? size_text(num(h, k)) : wxString::Format("%llu", (unsigned long long)num(h, k)) });
+    return t;
+  }
   bool has_flag(const char * f) const { for (const auto & x : d["flags"]) if (x == f) return true; return false; }
   wxString content() const
   {
@@ -363,8 +382,8 @@ struct Row {
   }
 };
 
-enum Col { C_CHECK, C_DEVICE, C_DRIVE, C_SERIAL, C_SIZE, C_BUS, C_CONTENT, C_METHOD, C_STATUS, C_PROGRESS, C_COUNT };
-static const char * const COL_ID[C_COUNT] = { "check", "device", "drive", "serial", "size", "bus", "content", "method", "status", "progress" };   // for the configuration
+enum Col { C_CHECK, C_DEVICE, C_DRIVE, C_SERIAL, C_SIZE, C_BUS, C_CONTENT, C_HEALTH, C_METHOD, C_STATUS, C_PROGRESS, C_COUNT };
+static const char * const COL_ID[C_COUNT] = { "check", "device", "drive", "serial", "size", "bus", "content", "health", "method", "status", "progress" };   // for the configuration
 
 // The table. It holds nothing but row numbers; the truth lives in Frame::rows_
 class Model : public wxDataViewIndexListModel {
@@ -386,6 +405,7 @@ public:
       case C_SIZE: v = size_text(num(x.d, "size")); break;
       case C_BUS: v = str(x.d, "bus"); break;
       case C_CONTENT: v = x.content(); break;
+      case C_HEALTH: { const std::string h = x.health(); v = wxString(h == "good" ? 'g' : h == "caution" ? 'n' : h == "bad" ? 'b' : 'r') + x.health_text(); break; }
       case C_METHOD: v = x.method_text(); break;
       case C_STATUS: v = wxString(x.status_kind()) + x.status_text(); break;
       case C_PROGRESS: v = x.unknown_progress() ? -1L : (long)std::max(0, x.percent()); break;
@@ -422,6 +442,7 @@ public:
     int r = 0;
     if (c == C_SIZE) { uint64_t p = num(x.d, "size"), q = num(y.d, "size"); r = p < q ? -1 : p > q; }
     else if (c == C_CHECK) r = (int)y.checked - (int)x.checked;
+    else if (c == C_HEALTH) r = x.health_rank() - y.health_rank();      // trouble first
     else if (c == C_PROGRESS) r = x.percent() - y.percent();
     else if (c == C_DRIVE) r = wxCmpNatural(x.model(), y.model());
     else if (c == C_STATUS) r = wxCmpNatural(x.status_text(), y.status_text());
@@ -512,9 +533,13 @@ public:
     g = head(tr("col.status"));
     line(g, tr("status.frozen"), tr("help.frozen") + "\n" + tr("tip.frozen", { plain("menu.drives") + " - " + plain("menu.unfreeze").BeforeFirst('(').Trim() }));
     line(g, tr("status.locked"), tr("bar.locked_tip"));
+    g = head(tr("col.health"));
+    line(g, tr("health.good") + ", " + tr("health.caution") + ", " + tr("health.bad"), tr("help.health"));
+    line(g, tr("health.unknown"), tr("help.health_unknown"));
     g = head(plain("menu.options"));
     line(g, plain("menu.parallel"), tr("help.parallel"));
     line(g, plain("menu.offer"), tr("help.offer"));
+    line(g, plain("menu.auto_database"), tr("help.database"));
     if (windows && OFFLINE_OPTION) line(g, tr("set.offline"), tr("help.offline"));
     sw->SetSizer(s);
     s->FitInside(sw);
@@ -787,6 +812,14 @@ public:
     for (Row * r : rows) if (r->set.scope == Settings::Force && (r->has_better() || r->frozen_matters()) && str(r->d, "type") != "hdd") forced += (forced.empty() ? "" : ", ") + r->model() + " (" + str(r->d, "label") + ")";
     if (!forced.empty()) {
       auto * x = new wxStaticText(this, wxID_ANY, wxControl::EscapeMnemonics(tr("confirm.forced", { forced })));
+      x->SetForegroundColour(warning_colour());
+      x->Wrap(FromDIP(1040));
+      top->Add(x, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(12));
+    }
+    wxString sick;
+    for (Row * r : rows) if (r->health() == "bad") sick += (sick.empty() ? "" : ", ") + r->model() + " (" + str(r->d, "label") + ")";
+    if (!sick.empty()) {
+      auto * x = new wxStaticText(this, wxID_ANY, wxControl::EscapeMnemonics(tr("confirm.sick", { sick })));
       x->SetForegroundColour(warning_colour());
       x->Wrap(FromDIP(1040));
       top->Add(x, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(12));
@@ -1217,11 +1250,12 @@ public:
   }
 };
 
-enum { ID_REFRESH = wxID_HIGHEST + 1, ID_UNFREEZE, ID_ALL, ID_NONE, ID_INVERT, ID_DIR, ID_OPENDIR, ID_REPORTS, ID_WEB, ID_CANCELWORK, ID_OPENREPORT, ID_ANIM, ID_WOKE, ID_OFFER, ID_LOCKED, ID_EXPLAIN, ID_MANUAL, ID_THEME, ID_CONFIRM = ID_THEME + 3, ID_PARALLEL = ID_CONFIRM + 6, ID_LANG = ID_PARALLEL + 65 };
+enum { ID_REFRESH = wxID_HIGHEST + 1, ID_UNFREEZE, ID_ALL, ID_NONE, ID_INVERT, ID_DIR, ID_OPENDIR, ID_REPORTS, ID_WEB, ID_CANCELWORK, ID_OPENREPORT, ID_ANIM, ID_WOKE, ID_DATABASE, ID_AUTODB, ID_OFFER, ID_LOCKED, ID_EXPLAIN, ID_MANUAL, ID_THEME, ID_CONFIRM = ID_THEME + 3, ID_PARALLEL = ID_CONFIRM + 6, ID_LANG = ID_PARALLEL + 65 };
 
 static void apply_theme();
 
-static const char * const FILTER[] = { "all", "nvme", "sata", "usb", "ssd", "hdd" };
+static const char * const FILTER[] = { "all", "nvme", "sata", "usb", "ssd", "hdd", "good", "caution", "bad", "unknown" };
+static const size_t FILTER_HEALTH = 6;            // from here on
 
 static const wxColour RED_BUTTON(196, 43, 40);
 
@@ -1322,6 +1356,9 @@ private:
   bool ask_held_ = false;                // some drives were not overwritten yet, ask as soon as the list is there
   std::function<void()> after_list_;     // something to say, but first the table has to be up to date
   std::function<void()> done_;           // shows the result, if that has to wait for the answer
+  wxString database_;                    // version of the drive database
+  bool auto_db_ = false;                 // ask smartmontools for a new drive database once a week
+  int updating_ = 0;                     // 1: the user has asked for it, 2: nobody has noticed
   bool woke_ = true;                     // tell when the drives are unfrozen
   wxString last_result_;                 // shown in the header until something new happens
   bool all_good_ = false;                // and nothing failed
@@ -1361,6 +1398,7 @@ private:
     reports_ = c->ReadBool("Reports", true);
     parallel_ = (int)std::min(64L, std::max(0L, c->ReadLong("Parallel", 0)));
     woke_ = c->ReadBool("WakeMessage", true);
+    auto_db_ = c->ReadBool("UpdateDatabase", false);
     const long secs = c->ReadLong("SleepSeconds", 0);
     nap_ = secs >= 5 && secs <= 600 ? (unsigned)secs : 0;
     const wxString cf = c->Read("Confirm", CONFIRM[0]);
@@ -1445,6 +1483,7 @@ private:
     c->Write("Confirm", U(confirm_));
     c->Write("Animation", anim_);
     c->Write("WakeMessage", woke_);
+    c->Write("UpdateDatabase", auto_db_);
     c->Write("Show", FILTER[filter_->GetSelection()]);
     c->Write("ShowLocked", locked_);
     c->Write("SortColumn", COL_ID[sort_col_]);
@@ -1506,7 +1545,7 @@ private:
     bar->Add(search_, 1000, wxALIGN_CENTER_VERTICAL | wxRIGHT, B * 3 / 2);
     bar->Add(new wxStaticText(panel_, wxID_ANY, tr("bar.filter")), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, B);
     filter_ = new wxChoice(panel_, wxID_ANY);
-    for (const char * k : FILTER) filter_->Append(tr_args(std::string("filter.") + k, {}));
+    for (size_t i = 0; i < WXSIZEOF(FILTER); i++) filter_->Append(i < FILTER_HEALTH ? tr_args(std::string("filter.") + FILTER[i], {}) : tr("col.health") + ": " + tr_args(std::string("health.") + FILTER[i], {}));
     filter_->SetSelection(filter);
     bar->Add(filter_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, B * 3 / 2);
     bar->AddStretchSpacer(1);
@@ -1543,12 +1582,13 @@ private:
     auto text = [&](const char * k, Col c, int w, wxAlignment a = wxALIGN_LEFT) { list_->AppendTextColumn(tr(k), c, wxDATAVIEW_CELL_INERT, FromDIP(w), a, F); };
     text("col.device", C_DEVICE, 100);
     list_->AppendIconTextColumn(tr("col.drive"), C_DRIVE, wxDATAVIEW_CELL_INERT, FromDIP(205), wxALIGN_LEFT, F);
-    text("col.serial", C_SERIAL, 130);
+    text("col.serial", C_SERIAL, 120);
     text("col.size", C_SIZE, 70, wxALIGN_RIGHT);
     list_->AppendColumn(new wxDataViewColumn(tr("col.bus"), new BadgeRenderer, C_BUS, FromDIP(95), wxALIGN_LEFT, F));
-    text("col.content", C_CONTENT, 140);
-    text("col.method", C_METHOD, 165);
-    list_->AppendColumn(new wxDataViewColumn(tr("col.status"), new StatusRenderer, C_STATUS, FromDIP(225), wxALIGN_LEFT, F));
+    text("col.content", C_CONTENT, 120);
+    list_->AppendColumn(new wxDataViewColumn(tr("col.health"), new StatusRenderer, C_HEALTH, FromDIP(88), wxALIGN_LEFT, F));
+    text("col.method", C_METHOD, 168);
+    list_->AppendColumn(new wxDataViewColumn(tr("col.status"), new StatusRenderer, C_STATUS, FromDIP(186), wxALIGN_LEFT, F));
     progress_col_ = new wxDataViewColumn(tr("col.progress"), new BarRenderer, C_PROGRESS, FromDIP(100), wxALIGN_LEFT, F);
     list_->AppendColumn(progress_col_);
     list_->SetRowHeight(std::max(FromDIP(24), list_->GetCharHeight() + FromDIP(8)));
@@ -1723,6 +1763,7 @@ private:
     auto * m = new wxMenu;
     m->Append(ID_REFRESH, tr("menu.refresh") + "\tF5");
     m->Append(ID_UNFREEZE, tr("menu.unfreeze"));
+    m->Append(ID_DATABASE, tr("menu.database"));
     m->AppendSeparator();
     m->Append(wxID_EXIT, tr("menu.quit"));
     mb->Append(m, tr("menu.drives"));
@@ -1764,6 +1805,7 @@ private:
     m->AppendCheckItem(ID_ANIM, tr("menu.animation"))->Check(anim_);
     m->AppendCheckItem(ID_OFFER, tr("menu.offer"))->Check(offer_);
     m->AppendCheckItem(ID_WOKE, tr("menu.woke"))->Check(woke_);
+    m->AppendCheckItem(ID_AUTODB, tr("menu.auto_database"))->Check(auto_db_);
     mb->Append(m, tr("menu.options"));
     m = new wxMenu;
     m->Append(ID_EXPLAIN, tr("menu.explain") + "\tF1");
@@ -1842,6 +1884,7 @@ private:
         case 3: if (bus != "USB") continue; break;
         case 4: if (type != "ssd") continue; break;
         case 5: if (type != "hdd") continue; break;
+        default: if (f >= (int)FILTER_HEALTH && r.health() != FILTER[f]) continue;
       }
       if (!q.empty() && !(r.model() + "\n" + r.serial() + "\n" + str(r.d, "label") + "\n" + r.content()).Lower().Contains(q)) continue;
       v.push_back(&r);
@@ -2056,6 +2099,12 @@ private:
           break;
         }
         case C_CONTENT: t = r.content(); break;
+        case C_HEALTH: {
+          t = r.health_reasons("");
+          const wxString f = r.health_facts();
+          if (!f.empty()) t += (t.empty() ? "" : "\n") + f;
+          break;
+        }
       }
     }
     set_tip(w, t);
@@ -2150,6 +2199,8 @@ private:
         for (const wxString & y : { str(v, "fs"), size_text(num(v, "size")), wxString(yes(v, "bitlocker") ? "BitLocker" : "") }) if (!y.empty()) x += (x.empty() ? "" : ", ") + y;
         t += str(v, "name") + (x.empty() ? "" : " - ") + x + "\n";
       }
+      t += "\n" + tr("detail.health", { r->health_text() }) + "\n";
+      for (const wxString & x : { r->health_reasons(L"  \u2022 "), r->health_facts().empty() ? wxString() : L"  \u2022 " + r->health_facts() }) if (!x.empty()) t += x + "\n";
       const bool running = r->state == Row::Running, ran = !str(r->result, "result").empty();
       if (running) {
         head(tr("detail.head_now"));
@@ -2305,6 +2356,7 @@ private:
     wxMenuBar * mb = GetMenuBar();
     mb->Enable(ID_REFRESH, !reading_ && !napping_);     // also without a connection: then it starts NoBitsLeft again
     for (int id : { (int)ID_ALL, (int)ID_NONE, (int)ID_INVERT }) mb->Enable(id, idle);
+    mb->Enable(ID_DATABASE, connected_ && !updating_ && !napping_);
     if (mb->FindItem(ID_UNFREEZE)) mb->Enable(ID_UNFREEZE, idle && frozen && !work);
     if (work) SetStatusText(tr("bar.running", { wxString::Format("%zu", done), wxString::Format("%zu", total) }));
   }
@@ -2338,9 +2390,35 @@ private:
     update_state();
   }
 
+  void update_database(int how)
+  {
+    if (updating_ || !connected_) return;
+    updating_ = how;
+    if (how == 1) SetStatusText(tr("db.running"));
+    client_.send({ { "cmd", "update_database" } });
+    update_state();
+  }
+  // Only if somebody has switched it on. A program for erasing drives that calls somewhere by itself
+  // would be a surprise, and not one of the good ones
+  void weekly_update()
+  {
+    static bool asked = false;
+    if (!auto_db_ || demo_ || asked) return;
+    asked = true;
+    wxDateTime last;
+    wxString::const_iterator end;
+    const wxString s = wxConfigBase::Get()->Read("DatabaseDate", "");
+    if (last.ParseFormat(s, "%Y-%m-%d", &end)) { const int days = (wxDateTime::Today() - last).GetDays(); if (days >= 0 && days < 7) return; }
+    // The attempt counts, not the success: once a week is once a week
+    wxConfigBase::Get()->Write("DatabaseDate", wxDateTime::Now().FormatISODate());
+    flush_settings();
+    update_database(2);
+  }
+
   void on_end(const wxString & why)
   {
     connected_ = reading_ = napping_ = run_ = late_idle_ = false;
+    updating_ = 0;
     late_list_ = json();
     orders_.clear();
     pending_.clear();
@@ -2369,6 +2447,7 @@ private:
     Row * r = find(S(str(j, "drive")));
     if (e == "hello") {
       admin_ = yes(j, "admin");
+      database_ = str(j, "database");
       if (num(j, "protocol") != 1 || str(j, "version") != NBL_VERSION) {
         client_.close();
         SetStatusText("");
@@ -2395,6 +2474,7 @@ private:
       if (!pending_.empty()) resume_pending();
       else if (ask_held_) { ask_held_ = false; CallAfter([this] { ask_held(); }); }
       else if (!offered_) { offered_ = true; CallAfter([this] { offer_unfreeze(); }); }
+      weekly_update();
     } else if (e == "accepted") {
       orders_.erase((int)num(j, "tag"));
     } else if (e == "started" && r) {
@@ -2461,6 +2541,19 @@ private:
         if (str(j, "reason") == "not_cancellable") SetStatusText(tr("cancel.refused", { r->model() }));
       }
       row_changed(r);
+    } else if (e == "database") {
+      const int how = updating_;
+      const std::string x = S(str(j, "result"));
+      updating_ = 0;
+      database_ = str(j, "version");
+      if (x == "updated" || x == "current") { wxConfigBase::Get()->Write("DatabaseDate", wxDateTime::Now().FormatISODate()); flush_settings(); }
+      SetStatusText("");
+      update_state();
+      if (x == "updated") refresh();     // the same numbers may mean something else now
+      if (how != 1) return;              // nobody has asked, so nobody wants to hear that there is no Internet
+      const wxString t = tr_args("db." + x, { str(j, "version"), str(j, x == "updated" ? "before" : "detail") });
+      if (modal_open()) SetStatusText(t.BeforeFirst('\n'));
+      else tell(this, t, x == "updated" || x == "current" ? wxICON_INFORMATION : wxICON_WARNING);
     } else if (e == "idle") {
       finished();
     } else if (e == "unfreeze") {
@@ -2831,6 +2924,11 @@ private:
     } else if (id == ID_OFFER) {
       offer_ = e.IsChecked();
       save_config();
+    } else if (id == ID_DATABASE) {
+      update_database(1);
+    } else if (id == ID_AUTODB) {
+      auto_db_ = e.IsChecked();
+      save_config();
     } else if (id == ID_WOKE) {
       woke_ = e.IsChecked();
       save_config();
@@ -2870,6 +2968,11 @@ private:
     s->Add(new wxHyperlinkCtrl(&d, wxID_ANY, NBL_URL, NBL_URL), 0, wxLEFT | wxRIGHT, B);
     s->Add(new wxHyperlinkCtrl(&d, wxID_ANY, "www.fixsomebits.net", "https://www.fixsomebits.net"), 0, wxLEFT | wxRIGHT, B);
     s->Add(new wxStaticText(&d, wxID_ANY, "wxWidgets " + wxString(wxVERSION_NUM_DOT_STRING) + ", JSON for Modern C++ (N. Lohmann, MIT)"), 0, wxALL, B);
+    s->Add(new wxStaticText(&d, wxID_ANY, "smartmontools drive database " + database_ + " (GPL-2.0-or-later)"), 0, wxLEFT | wxRIGHT, B);
+    s->Add(new wxHyperlinkCtrl(&d, wxID_ANY, "www.smartmontools.org", "https://www.smartmontools.org"), 0, wxLEFT | wxRIGHT, B);
+    auto * thanks = new wxStaticText(&d, wxID_ANY, tr("about.thanks"));
+    thanks->Wrap(d.FromDIP(480));
+    s->Add(thanks, 0, wxALL, B);
     s->Add(new wxButton(&d, wxID_OK, tr("btn.close")), 0, wxALIGN_RIGHT | wxALL, B);
     d.SetSizerAndFit(s);
     d.CentreOnParent();

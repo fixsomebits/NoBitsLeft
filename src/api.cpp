@@ -50,7 +50,75 @@ static std::string fingerprint(const Drive & d)
   return hex64(checksum64((const uint8_t *)s.data(), s.size()));
 }
 
-static json drive_json(const Drive & d, bool pe)
+static json health_json(const Health & h)
+{
+  json j = { { "level", health_name(h.level) } }, f = json::array();
+  for (const auto & x : h.findings) { json m = msg(x.text); m["level"] = health_name(x.level); f.push_back(m); }
+  j["findings"] = f;
+  auto number = [&](const char * k, int64_t v) { if (v >= 0) j[k] = v; };
+  number("hours", h.hours);
+  number("written", h.written);
+  number("wear", h.wear);
+  number("spare", h.spare);
+  number("temperature", h.temperature);
+  number("reallocated", h.reallocated);
+  number("pending", h.pending);
+  number("uncorrectable", h.uncorrectable);
+  number("media_errors", h.media_errors);
+  j["family"] = h.family;
+  return j;
+}
+
+static std::mutex g_health_mx;
+static std::map<std::string, Health> g_health;      // by fingerprint
+// We have given up on these, but they may still be erasing themselves. They are listed again, but nobody bothers
+// them with further questions until an order for them has come to a good end
+static std::set<std::string> g_stuck;
+static std::string stuck_name(const Drive & d) { return std::to_string(d.num) + "|" + norm(d.winserial); }
+
+std::vector<Health> list_health(const std::vector<Drive> & ds, bool demo)
+{
+  std::vector<Health> r(ds.size());
+  std::vector<std::thread> th;
+  for (size_t i = 0; i < ds.size(); i++) {
+    if (demo) { r[i] = demo_health(ds[i]); continue; }
+    if (is_working(ds[i].num)) {
+      std::lock_guard<std::mutex> g(g_health_mx);
+      const auto x = g_health.find(fingerprint(ds[i]));
+      if (x != g_health.end()) r[i] = x->second;
+      continue;
+    }
+    {
+      std::lock_guard<std::mutex> g(g_health_mx);
+      if (g_stuck.count(stuck_name(ds[i]))) {
+        r[i].findings.push_back({ Health::Unknown, Msg("h_busy", L("Not asked, because the drive may still be busy with the last erase.", "Nicht abgefragt, weil das Laufwerk evtl. noch mit dem letzten Löschen beschäftigt ist.")) });
+        continue;
+      }
+    }
+    auto ask = [&r, &ds, i] { try { r[i] = read_health(ds[i]); } catch (...) {} };
+    try { th.emplace_back(ask); } catch (...) { ask(); }
+  }
+  for (auto & t : th) t.join();
+  std::lock_guard<std::mutex> g(g_health_mx);
+  std::map<std::string, Health> now;
+  for (size_t i = 0; i < ds.size(); i++) now[fingerprint(ds[i])] = r[i];
+  g_health.swap(now);
+  return r;
+}
+
+std::string database_text(const DbUpdate & u)
+{
+  const std::string & r = u.result;
+  if (r == "updated") return fmt(L("The drive database was updated: %s, before %s.", "Die Laufwerksdatenbank wurde aktualisiert: %s, vorher %s."), u.version.c_str(), u.before.c_str());
+  if (r == "current") return fmt(L("The drive database is up to date: %s.", "Die Laufwerksdatenbank ist aktuell: %s."), u.version.c_str());
+  if (r == "no_curl") return L("The program curl is missing. Please install it (e.g. sudo apt install curl).", "Das Programm curl fehlt. Bitte installieren (z. B. sudo apt install curl).");
+  if (r == "signature") return L("The downloaded drive database is not signed by smartmontools and was not used.", "Die heruntergeladene Laufwerksdatenbank ist nicht von smartmontools signiert und wurde nicht übernommen.");
+  if (r == "rejected") return L("The downloaded drive database does not fit this version of NoBitsLeft.", "Die heruntergeladene Laufwerksdatenbank passt nicht zu dieser Version von NoBitsLeft.");
+  if (r == "write") return L("The drive database could not be saved: ", "Die Laufwerksdatenbank konnte nicht gespeichert werden: ") + u.detail;
+  return L("The drive database could not be downloaded: ", "Die Laufwerksdatenbank konnte nicht heruntergeladen werden: ") + u.detail;
+}
+
+static json drive_json(const Drive & d, const Health & h, bool pe)
 {
   Plan p = make_plan(d, pe);
   json j = { { "id", d.short_id() }, { "fp", fingerprint(d) }, { "label", d.label() }, { "model", d.name() }, { "serial", d.serial() },
@@ -89,6 +157,7 @@ static json drive_json(const Drive & d, bool pe)
   j["alternatives"] = msgs(p.alternatives);
   j["refused"] = msgs(refusal_reasons(d));
   j["capabilities"] = capability_lines(d);
+  j["health"] = health_json(h);
   return j;
 }
 
@@ -281,6 +350,7 @@ private:
       std::lock_guard<std::mutex> g(m_);
       t->state = Task::Done;
       if (!demo_ && !t->stuck) set_working(t->d, false);
+      if (!demo_ && !t->check) { std::lock_guard<std::mutex> h(g_health_mx); if (t->stuck) g_stuck.insert(stuck_name(t->d)); else g_stuck.erase(stuck_name(t->d)); }
       send(res);
       finished();
     }
@@ -405,6 +475,7 @@ private:
   {
     if (t.no_report || demo_) return;
     rr.finished = now_str();
+    rr.health = read_health(rr.drive);
     const std::string path = (t.report_dir.empty() ? os_report_dir() : t.report_dir + "/") + default_report_name(rr.drive, true, rr.scan ? "Scan" : "Check");
     uint32_t e = 0;
     const bool ok = write_read_report(path, rr, e);
@@ -459,12 +530,18 @@ private:
     // The volumes are gone and the fingerprint is a new one, so say what the drive looks like now. Not if it
     // may still be busy with itself: it would answer in a few hours
     t.stuck = !r.attempts.empty() && r.attempts.back().stop;
+    if (r.refused.empty() || r.cancelled) j["health_before"] = health_json(r.health_before);
+    if (r.have_health_after) j["health_after"] = health_json(r.health_after);
     if (!r.attempts.empty() && !t.stuck && !left) {
       Drive now;
       bool known = false;
       if (demo_) { for (const auto & x : demo_drives()) if (x.num == cur.num) { now = x; known = true; } }
       else known = reread_drive(cur, now) && same_drive(now, cur);
-      if (known) j["now"] = drive_json(now, is_winpe());
+      if (known) {
+        const Health h = r.have_health_after ? r.health_after : demo_ ? demo_health(now) : read_health(now);
+        if (!demo_) { std::lock_guard<std::mutex> g(g_health_mx); g_health[fingerprint(now)] = h; }
+        j["now"] = drive_json(now, h, is_winpe());
+      }
     }
     if (!t.no_report && !demo_) {
       std::string path = (t.report_dir.empty() ? os_report_dir() : t.report_dir + "/") + default_report_name(cur, true);
@@ -491,7 +568,7 @@ void api_redirect() { out_redirect(on_line); }
 static void send_hello(bool demo)
 {
   send({ { "event", "hello" }, { "name", "NoBitsLeft" }, { "version", NBL_VERSION }, { "protocol", API_PROTOCOL }, { "os", ON_WINDOWS ? "windows" : "linux" },
-         { "winpe", is_winpe() }, { "admin", demo || os_is_admin() }, { "demo", demo } });
+         { "winpe", is_winpe() }, { "admin", demo || os_is_admin() }, { "demo", demo }, { "database", db_version() } });
 }
 
 static std::vector<Drive> send_list(bool demo, bool busy = false)
@@ -499,7 +576,8 @@ static std::vector<Drive> send_list(bool demo, bool busy = false)
   std::vector<Drive> ds = demo ? demo_drives() : list_drives();
   const bool pe = is_winpe();
   json a = json::array();
-  for (const auto & d : ds) a.push_back(drive_json(d, pe));
+  const std::vector<Health> h = list_health(ds, demo);
+  for (size_t i = 0; i < ds.size(); i++) a.push_back(drive_json(ds[i], h[i], pe));
   json j = { { "event", "drives" }, { "drives", a }, { "empty_slots", demo ? std::vector<std::string>() : disks_without_media() } };
   std::vector<Msg> notes;
   if (!demo && !windows_location_problem().empty()) notes.push_back(Msg("system_unknown", windows_location_problem()));
@@ -580,6 +658,8 @@ int api_serve(bool demo)
     return 4;
   }
   if (!demo) { os_autoplay_repair(); os_power_repair(); }
+  // The Internet can be slow, and nobody has to wait for it
+  struct Update { std::thread t; std::atomic<bool> busy{ false }; ~Update() { if (t.joinable()) t.join(); } } update;
   os_catch_interrupt(ignore_interrupt);       // Ctrl+C belongs to the GUI; we stop when stdin ends
   Worker w(demo);
   std::vector<Drive> known;                   // the last list
@@ -625,8 +705,23 @@ int api_serve(bool demo)
         answer_cancel(w, q.at("id").get<std::string>());
         continue;
       }
-      if (cmd != "hello" && cmd != "list" && cmd != "check" && cmd != "scan" && cmd != "erase" && cmd != "unfreeze" && cmd != "language" && cmd != "parallel") throw BadRequest{ "unknown_command", cmd };
+      if (cmd != "hello" && cmd != "list" && cmd != "check" && cmd != "scan" && cmd != "erase" && cmd != "unfreeze" && cmd != "language" && cmd != "parallel" && cmd != "update_database") throw BadRequest{ "unknown_command", cmd };
       if (cmd == "hello") { send_hello(demo); continue; }
+      if (cmd == "update_database") {
+        if (update.busy) throw BadRequest{ "busy", cmd };
+        if (update.t.joinable()) update.t.join();
+        update.busy = true;
+        try { update.t = std::thread([&update, demo, tag = g_tag] {
+          DbUpdate u;
+          if (demo) { sleep_ms(1500); u.before = u.version = db_version(); u.result = "current"; }      // a demo has no business on the Internet
+          else try { u = db_update(); } catch (const std::exception & e) { u.result = "no_connection"; u.detail = e.what(); }
+          json j = { { "event", "database" }, { "result", u.result }, { "before", u.before }, { "version", u.version }, { "detail", u.detail }, { "text", database_text(u) } };
+          if (!tag.is_null()) j["tag"] = tag;
+          update.busy = false;
+          send(j);
+        }); } catch (...) { update.busy = false; throw; }
+        continue;
+      }
       if (cmd == "parallel") { w.limit((unsigned)std::max(0, q.at("value").get<int>())); continue; }
       // Drives that may still be busy although we have given up on them are only asked if nobody else has to
       // wait for the answer
@@ -697,7 +792,7 @@ int api_once(const std::string & cmd, const std::vector<Drive> & drives, const E
   if (cmd == "list") return send_list(false).empty() ? 3 : 0;
   if (cmd == "info") {
     json j = { { "event", "drive" } };
-    j.update(drive_json(drives[0], is_winpe()));
+    j.update(drive_json(drives[0], read_health(drives[0]), is_winpe()));
     send(j);
     return 0;
   }

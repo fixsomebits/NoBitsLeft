@@ -31,6 +31,7 @@ nothing and needs no administrator rights.
 | `{"cmd":"parallel","value":N}` | change `parallel` for work that is already running or waiting |
 | `{"cmd":"unfreeze","seconds":15}` | sleep briefly to unfreeze SATA drives (5-600 seconds) |
 | `{"cmd":"language","lang":"de"}` | language of the texts and erase reports (`en`, `de`) |
+| `{"cmd":"update_database"}` | get the latest drive database of smartmontools from the Internet; the event `database` follows, also while drives are being worked on. Nothing else ever connects to the Internet |
 | `{"cmd":"hello"}` | repeat the first event |
 
 `parallel`: how many drives at the same time, 0 = all. It counts for all orders together, the last value wins. Missing: as before, or all if nothing is running.
@@ -60,7 +61,8 @@ Every request may contain a `tag` (any value). It is repeated in `accepted` and 
 
 | Event | Fields |
 |---|---|
-| `hello` | `version`, `protocol`, `os` (`windows`, `linux`), `winpe`, `admin`, `demo` |
+| `hello` | `version`, `protocol`, `os` (`windows`, `linux`), `winpe`, `admin`, `demo`, `database` (version of the drive database) |
+| `database` | `result`: `updated`, `current`, `no_connection`, `no_curl` (Linux: the program curl is missing), `signature` (not signed by smartmontools), `rejected` (not understood) or `write` (could not be saved); `before`, `version`, `detail`, `text` |
 | `drives` | `drives`, `empty_slots`, `notes`, `busy` (work is running) |
 | `accepted` | `job`, `drives` (IDs); a result follows for each of them |
 | `started` | `drive` |
@@ -77,6 +79,12 @@ A drive in `drives` has, among others: `id`, `fp`, `label`, `model`, `serial`, `
 `offline`, `readonly`, `removable`), `volumes`, `methods` (in the order in which they are tried),
 and the messages `notes`, `alternatives` and `refused`. If `refused` is not empty, the drive cannot
 be erased.
+
+`health` is what the drive says about itself (S.M.A.R.T.). It is only a hint: nothing depends on it.
+`level` (`good`, `caution`, `bad`, `unknown`), `findings` (messages, each with its own `level`; `good`: just a note; the worst first),
+`family` (entry in the drive database), and if known `hours` (power-on), `written` (bytes), `wear` (percent of the life time used up, may be more than 100),
+`spare` (percent left), `temperature` (degrees Celsius), `reallocated`, `pending`, `uncorrectable` (sectors) and `media_errors` (NVMe).
+A drive that is being worked on is not asked: the last known values are repeated.
 
 A message is `{"code":"pagefile","args":["D:"],"text":"The page file of Windows is on D: ..."}`.
 
@@ -100,6 +108,8 @@ Also `job` (`erase`), `method`, `verify`, `seconds`, `warnings`, `alternatives`,
 `report_ok`, `report_error`. For overwriting also `passes`, `only_if_data`, and in `attempts`: `skipped` (bytes at the beginning
 that were empty and left alone), `written` (bytes, all passes together) and `passes_done`; if places could not be written also `bad_count`,
 `bytes_bad` and `bad` (the first 100 of them: `offset`, `length`). The result is then `not_erased`, with the warning `bad_sectors`.
+`health_before` and `health_after` have the same fields as `health` of a drive; `health_after` is missing if no method was tried or the drive does not answer. What has
+changed is also in `warnings` (codes `hc_...`).
 
 `result` of a check: `empty`, `data`, `unreadable`, `refused` or `cancelled`; also `job` (`check`),
 `verify`, `complete` (the whole drive was read, without read errors), `seconds`, `blocks_data`, `blocks_empty`, `blocks_unreadable` and `bytes`.

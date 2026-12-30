@@ -128,6 +128,43 @@ static uint64_t demo_bytes(const Drive & d, Level level)
   return level.is(Level::Full) ? d.size : level.is(Level::Extensive) ? d.size / 100 * level.n : level.is(Level::Random) ? 262144ull * level.n : 18000000ull;
 }
 
+// Something for everybody: fine, worn out, sick and silent
+Health demo_health(const Drive & d)
+{
+  const Fake & f = fake(d);
+  const std::string s = f.serial;
+  bool erased;
+  { std::lock_guard<std::mutex> g(g_mx); erased = g_erased.count(s) > 0; }
+  if (f.kind == NVME || f.kind == USB_NVME) {
+    std::vector<uint8_t> g(512);
+    const int kelvin = 273 + 34 + d.num % 9;
+    g[1] = (uint8_t)kelvin; g[2] = (uint8_t)(kelvin >> 8); g[3] = 100; g[4] = 10;
+    g[5] = (uint8_t)(s == "DEMO-NV-0005" ? 93 : 2 + d.num * 3 % 17);
+    put32(&g[48], (uint32_t)(4000000 + d.num * 1700000)); put32(&g[128], (uint32_t)(900 + d.num * 811));
+    return rate_nvme(g.data(), 273 + 82, false);
+  }
+  if (f.kind == USB_STICK) { Drive x; x.bustype = BUS_USB; return read_health(x); }      // knows nobody, asks nobody
+  AtaHealthData x;
+  x.values = x.limits = true;
+  x.status = s == "DEMO-HD-0019" ? 0 : 1;
+  int n = 0;
+  auto attr = [&](int id, int value, int limit, uint64_t raw) {
+    uint8_t * p = x.data + 2 + 12 * n;
+    p[0] = (uint8_t)id; p[3] = p[4] = (uint8_t)value;
+    for (int i = 0; i < 6; i++) p[5 + i] = (uint8_t)(raw >> (8 * i));
+    x.thresholds[2 + 12 * n] = (uint8_t)id; x.thresholds[3 + 12 * n] = (uint8_t)limit;
+    n++;
+  };
+  const bool weak = s == "DEMO-HD-0018", dying = s == "DEMO-HD-0019";
+  attr(5, dying ? 8 : 100, 10, dying ? 3968 : weak && erased ? 5 : 0);
+  attr(9, 80, 0, 1200 + (uint64_t)d.num * 1571);
+  attr(194, 70, 0, 29 + (uint64_t)(d.num % 8));
+  attr(197, 100, 0, dying ? 112 : weak && !erased ? 8 : 0);
+  attr(198, 100, 0, dying ? 112 : 0);
+  if (f.kind != SATA_HDD) attr(177, 100 - d.num % 7, 0, 40);
+  return rate_ata(x, *db_drive(f.model, "DEMO1.0", d.ata.rpm), d.ata.rpm, 512);
+}
+
 // What the demo drives have on them. Without volumes most are empty, one was crypto erased once upon a time
 static const char * demo_kind(const Drive & d)
 {
@@ -207,7 +244,14 @@ void demo_erase(const Drive & d, const EraseOptions & o, EraseResult & r)
   r.plan = make_plan(d, false);
   r.started = now_str();
   double t0 = now_s();
-  auto finish = [&](bool ok) { r.success = ok; r.finished = now_str(); r.seconds = now_s() - t0; };
+  r.health_before = demo_health(d);
+  auto finish = [&](bool ok) {
+    if (!r.attempts.empty()) {
+      r.health_after = demo_health(d);
+      r.have_health_after = true;
+      for (const auto & m : health_changes(r.health_before, r.health_after, false)) r.warnings.push_back(m);
+    }
+    r.success = ok; r.finished = now_str(); r.seconds = now_s() - t0; };
   std::vector<Msg> why = refusal_reasons(d);
   Msg fm = forced_method_problem(d, o);
   if (!fm.empty()) why.push_back(fm);
@@ -298,8 +342,7 @@ void demo_erase(const Drive & d, const EraseOptions & o, EraseResult & r)
     if (r.test.places)
       r.warnings.push_back(Msg("test_data_gone", fmt(L("The drive was already empty. NoBitsLeft wrote random test data to %u places before erasing; afterwards they were gone.",
                              "Das Laufwerk war schon leer. NoBitsLeft hat vor dem Löschen an %u Stellen zufällige Testdaten geschrieben; danach waren sie weg."), r.test.places), { std::to_string(r.test.places) }));
-    std::lock_guard<std::mutex> g(g_mx);
-    if (*f.serial) g_erased.insert(f.serial);
+    { std::lock_guard<std::mutex> g(g_mx); if (*f.serial) g_erased.insert(f.serial); }
     break;
   }
   warn_forced(o, r);

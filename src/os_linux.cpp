@@ -20,6 +20,8 @@
 #include <sstream>
 #include <thread>
 #include <dirent.h>
+#include <poll.h>
+#include <sys/stat.h>
 #include <fcntl.h>
 #include <linux/fs.h>
 #include <linux/nvme_ioctl.h>
@@ -230,6 +232,106 @@ bool os_write_file(const std::string & path, const std::string & text, uint32_t 
   }
   if (close(f)) { err = (uint32_t)errno; return false; }
   return true;
+}
+
+// ---------------------------------------------------------------------------
+// Files of our own, and the way to the Internet
+
+static std::string data_dir()
+{
+  const char * r = test_root ? getenv("NBL_TEST_ROOT") : nullptr;
+  return (r ? r : "") + std::string("/var/lib/NoBitsLeft");
+}
+
+bool os_read_data(const char * name, size_t max, std::string & text)
+{
+  text.clear();
+  const int f = open((data_dir() + "/" + name).c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+  if (f < 0) return false;
+  struct stat st;
+  bool ok = !fstat(f, &st) && S_ISREG(st.st_mode) && st.st_size > 0 && (uint64_t)st.st_size <= max;
+  if (ok) {
+    text.resize((size_t)st.st_size);
+    size_t p = 0;
+    for (ssize_t n; p < text.size() && (n = read(f, &text[p], text.size() - p)) > 0;) p += (size_t)n;
+    ok = p == text.size();
+  }
+  close(f);
+  if (!ok) text.clear();
+  return ok;
+}
+
+bool os_write_data(const char * name, const std::string & text, std::string & why)
+{
+  const std::string dir = data_dir(), fresh = name + std::string(".new");
+  auto bad = [&](int e) { why = dir + ": " + err_str((uint32_t)e); return false; };
+  if (mkdir(dir.c_str(), 0755) && errno != EEXIST) return bad(errno);
+  const int d = open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  if (d < 0) return bad(errno);
+  struct stat st;
+  int e = fstat(d, &st) ? errno : st.st_uid != geteuid() || (st.st_mode & 022) ? EPERM : 0;
+  if (!e) {
+    unlinkat(d, fresh.c_str(), 0);
+    const int f = openat(d, fresh.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
+    if (f < 0) e = errno;
+    for (size_t p = 0; !e && p < text.size();) {
+      const ssize_t n = write(f, text.data() + p, text.size() - p);
+      if (n > 0) p += (size_t)n;
+      else if (n == 0 || errno != EINTR) e = n ? errno : ENOSPC;
+    }
+    if (f >= 0) { if (fchmod(f, 0644) || fsync(f)) { if (!e) e = errno; } if (close(f) && !e) e = errno; }
+    if (!e && renameat(d, fresh.c_str(), d, name)) e = errno;
+    if (e) unlinkat(d, fresh.c_str(), 0);
+    else if (fsync(d)) {}
+  }
+  close(d);
+  return e ? bad(e) : true;
+}
+
+// HTTPS needs certificates and a library that somebody keeps up to date. curl of the system has both
+std::string os_download(const std::string & host, const std::string & path, size_t max, std::string & text, std::string & why)
+{
+  text.clear();
+  const char * exe = nullptr;
+  for (const char * x : { "/usr/bin/curl", "/bin/curl", "/usr/local/bin/curl", "/run/current-system/sw/bin/curl" }) if (!exe && !access(x, X_OK)) exe = x;
+  if (!exe) return "no_curl";
+  const std::string url = "https://" + host + path, limit = std::to_string(max);
+  // -q: no settings of anybody; no redirects, no other protocol
+  const char * a[] = { exe, "-q", "-sS", "-f", "--proto", "=https", "--connect-timeout", "10", "--max-time", "60", "--max-filesize", limit.c_str(), "--", url.c_str(), nullptr };
+  int o[2], e[2];
+  if (pipe2(o, O_CLOEXEC)) { why = err_str(errno); return "no_connection"; }
+  if (pipe2(e, O_CLOEXEC)) { why = err_str(errno); close(o[0]); close(o[1]); return "no_connection"; }
+  const pid_t p = fork();
+  if (!p) {
+    const int n = open("/dev/null", O_RDONLY);
+    dup2(n, 0); dup2(o[1], 1); dup2(e[1], 2);
+    signal(SIGPIPE, SIG_DFL);
+    execv(exe, (char * const *)a);
+    _exit(127);
+  }
+  close(o[1]); close(e[1]);
+  std::string err;
+  bool open_o = p > 0, open_e = p > 0, big = false;
+  while (open_o || open_e) {
+    pollfd f[2] = { { open_o ? o[0] : -1, POLLIN, 0 }, { open_e ? e[0] : -1, POLLIN, 0 } };
+    if (poll(f, 2, -1) < 0) { if (errno == EINTR) continue; break; }
+    char b[16384];
+    for (int i = 0; i < 2; i++) {
+      if (!f[i].revents) continue;
+      const ssize_t n = read(f[i].fd, b, sizeof(b));
+      if (n <= 0) { if (n < 0 && errno == EINTR) continue; (i ? open_e : open_o) = false; continue; }
+      if (i) { if (err.size() < 500) err.append(b, (size_t)n); }
+      else if (text.size() + (size_t)n > max) { big = true; kill(p, SIGKILL); open_o = false; }
+      else text.append(b, (size_t)n);
+    }
+  }
+  close(o[0]); close(e[0]);
+  int st = -1;
+  while (p > 0 && waitpid(p, &st, 0) < 0 && errno == EINTR) {}
+  if (p > 0 && !big && WIFEXITED(st) && !WEXITSTATUS(st)) return "";
+  text.clear();
+  why = big ? "too big" : trim(err).empty() ? "curl" : trim(err);
+  return "no_connection";
 }
 
 // "\040" etc. in /proc/self/mountinfo and /proc/swaps
@@ -592,9 +694,14 @@ static bool read_drive(const std::string & n, Drive & d)
   // USB and virtual drives claim to rotate even if nothing in there has ever moved
   d.seek_known = rot == "0" || (rot == "1" && d.bustype != BUS_USB && d.bustype != BUS_VIRTUAL);
   d.seek_penalty = d.seek_known && rot == "1";
-  if (d.bustype == BUS_USB && d.winserial.find_first_not_of("0 ") == std::string::npos)
-    for (std::string q = path; q.size() > 12; q = parent(q))       // serial number of the USB device
-      if (exists(q + "/idVendor")) { d.winserial = read_line(q + "/serial"); break; }
+  if (d.bustype == BUS_USB)
+    for (std::string q = path; q.size() > 12; q = parent(q)) {     // the USB device it hangs on
+      if (!exists(q + "/idVendor")) continue;
+      if (d.winserial.find_first_not_of("0 ") == std::string::npos) d.winserial = read_line(q + "/serial");
+      auto hex = [&](const char * f) { const std::string s = read_line(q + "/" + f); return s.size() == 4 && s.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos ? (int)strtol(s.c_str(), nullptr, 16) : -1; };
+      d.usb_vendor = hex("idVendor"); d.usb_product = hex("idProduct"); d.usb_version = hex("bcdDevice");
+      break;
+    }
   read_layout(d);
   return identify_drive(d);
 }
@@ -713,10 +820,10 @@ bool nvme_identify(const Drive & d, uint32_t cns, uint32_t nsid, uint8_t * buf)
   return r.sent && !r.status;
 }
 
-bool nvme_sanitize_log(const Drive & d, uint8_t * buf)
+bool nvme_log(const Drive & d, uint8_t page, uint8_t * buf, unsigned size)
 {
-  memset(buf, 0, 512);
-  NvmeResult r = nvme_cmd(d, 0x02, 0xffffffff, ((512 / 4 - 1) << 16) | 0x81, buf, 512, 30);
+  memset(buf, 0, size);
+  NvmeResult r = nvme_cmd(d, 0x02, 0xffffffff, ((size / 4 - 1) << 16) | page, buf, size, 30);
   return r.sent && !r.status;
 }
 

@@ -11,6 +11,11 @@
 #include <ntddscsi.h>
 #include <powrprof.h>
 #include <powersetting.h>
+#include <setupapi.h>
+#include <cfgmgr32.h>
+#include <winhttp.h>
+#include <sddl.h>
+#include <aclapi.h>
 #include "os.h"
 #include <algorithm>
 #include <io.h>
@@ -44,6 +49,8 @@ struct NBL_GET_DISK_ATTRIBUTES { DWORD Version; DWORD Reserved1; DWORDLONG Attri
 struct NBL_SET_DISK_ATTRIBUTES {
   DWORD Version; BOOLEAN Persist; BYTE Reserved1[3]; DWORDLONG Attributes; DWORDLONG AttributesMask; DWORD Reserved2[4];
 };
+#define NBL_WIDE2(x) L##x
+#define NBL_WIDE(x) NBL_WIDE2(x)
 static const DWORDLONG DISK_ATTR_OFFLINE = 1, DISK_ATTR_READONLY = 2;
 
 
@@ -396,6 +403,138 @@ bool os_write_file(const std::string & path, const std::string & text, uint32_t 
 }
 
 // ---------------------------------------------------------------------------
+// Files of our own, and the way to the Internet
+
+// Not from the environment: whoever has started us could have written anything into that
+static std::wstring data_dir()
+{
+  wchar_t v[MAX_PATH] = L"", win[MAX_PATH] = L"";
+  DWORD sz = sizeof(v) - sizeof(wchar_t);
+  if (!GetSystemWindowsDirectoryW(win, MAX_PATH) || RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList",
+      L"ProgramData", RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, nullptr, v, &sz) != ERROR_SUCCESS) return std::wstring();
+  std::wstring s = v;
+  static const std::wstring DRIVE = L"%SystemDrive%";
+  if (!_wcsnicmp(s.c_str(), DRIVE.c_str(), DRIVE.size())) s = std::wstring(win, 2) + s.substr(DRIVE.size());
+  return s.find(L'%') == std::wstring::npos && s.size() > 3 ? s + L"\\NoBitsLeft" : std::wstring();
+}
+
+// Everybody may create folders in ProgramData. So this one could be a trap that somebody has put there before
+// us, e.g. a link to somewhere else. It only counts if it belongs to the administrators
+static bool dir_is_ours(HANDLE h)
+{
+  BY_HANDLE_FILE_INFORMATION fi{};
+  PSID owner = nullptr;
+  PSECURITY_DESCRIPTOR sd = nullptr;
+  const bool ok = h != INVALID_HANDLE_VALUE && GetFileInformationByHandle(h, &fi) && (fi.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(fi.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
+                  GetSecurityInfo(h, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr, nullptr, &sd) == ERROR_SUCCESS &&
+                  (IsWellKnownSid(owner, WinBuiltinAdministratorsSid) || IsWellKnownSid(owner, WinLocalSystemSid));
+  if (sd) LocalFree(sd);
+  return ok;
+}
+
+static bool own_dir(const std::wstring & dir, DWORD & err)
+{
+  PSECURITY_DESCRIPTOR sd = nullptr;
+  if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"O:BAG:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;FRFX;;;BU)", SDDL_REVISION_1, &sd, nullptr)) { err = GetLastError(); return false; }
+  SECURITY_ATTRIBUTES sa = { sizeof(sa), sd, FALSE };
+  bool ok = CreateDirectoryW(dir.c_str(), &sa);
+  err = ok ? 0 : GetLastError();
+  if (!ok && err == ERROR_ALREADY_EXISTS) {
+    HANDLE h = CreateFileW(dir.c_str(), READ_CONTROL | WRITE_DAC | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h == INVALID_HANDLE_VALUE) err = GetLastError();
+    else {
+      PACL acl = nullptr;
+      BOOL present = FALSE, def = FALSE;
+      err = ERROR_ACCESS_DENIED;
+      if (dir_is_ours(h) && GetSecurityDescriptorDacl(sd, &present, &acl, &def) && present) {
+        err = SetSecurityInfo(h, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, nullptr, nullptr, acl, nullptr);
+        ok = err == ERROR_SUCCESS;
+      }
+      CloseHandle(h);
+    }
+  }
+  LocalFree(sd);
+  return ok;
+}
+
+bool os_read_data(const char * name, size_t max, std::string & text)
+{
+  text.clear();
+  const std::wstring dir = data_dir();
+  if (dir.empty()) return false;
+  HANDLE d = CreateFileW(dir.c_str(), READ_CONTROL | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+  const bool ours = dir_is_ours(d);
+  if (d != INVALID_HANDLE_VALUE) CloseHandle(d);
+  if (!ours) return false;
+  HANDLE f = CreateFileW((dir + L"\\" + widen(name)).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+  if (f == INVALID_HANDLE_VALUE) return false;
+  LARGE_INTEGER n{};
+  bool ok = GetFileType(f) == FILE_TYPE_DISK && GetFileSizeEx(f, &n) && n.QuadPart > 0 && (uint64_t)n.QuadPart <= max;
+  if (ok) {
+    text.resize((size_t)n.QuadPart);
+    DWORD got = 0;
+    ok = ReadFile(f, &text[0], (DWORD)text.size(), &got, nullptr) && got == text.size();
+  }
+  CloseHandle(f);
+  if (!ok) text.clear();
+  return ok;
+}
+
+bool os_write_data(const char * name, const std::string & text, std::string & why)
+{
+  const std::wstring dir = data_dir(), file = dir + L"\\" + widen(name), fresh = file + L".new";
+  DWORD err = ERROR_PATH_NOT_FOUND;
+  bool ok = !dir.empty() && own_dir(dir, err);
+  if (ok) {
+    DeleteFileW(fresh.c_str());
+    HANDLE f = CreateFileW(fresh.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    ok = f != INVALID_HANDLE_VALUE;
+    err = GetLastError();
+    if (ok) {
+      DWORD n = 0;
+      ok = WriteFile(f, text.data(), (DWORD)text.size(), &n, nullptr) && n == text.size() && FlushFileBuffers(f);
+      err = GetLastError();
+      CloseHandle(f);
+      if (ok) { ok = MoveFileExW(fresh.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH); err = GetLastError(); }
+      if (!ok) DeleteFileW(fresh.c_str());
+    }
+  }
+  if (!ok) why = narrow(dir) + ": " + err_str(err);
+  return ok;
+}
+
+// Loaded when it is needed: some small Windows on a rescue stick may not have it, and there NoBitsLeft has to start as well
+std::string os_download(const std::string & host, const std::string & path, size_t max, std::string & text, std::string & why)
+{
+  text.clear();
+  static const HMODULE m = LoadLibraryExW(L"winhttp.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+#define NBL_HTTP(f) static const auto f = m ? (decltype(&::WinHttp##f))(void (*)())GetProcAddress(m, "WinHttp" #f) : nullptr; if (!f) { why = "winhttp.dll"; return "no_connection"; }
+  NBL_HTTP(Open) NBL_HTTP(SetTimeouts) NBL_HTTP(Connect) NBL_HTTP(OpenRequest) NBL_HTTP(SendRequest) NBL_HTTP(ReceiveResponse) NBL_HTTP(QueryHeaders) NBL_HTTP(ReadData) NBL_HTTP(CloseHandle)
+#undef NBL_HTTP
+  struct H { HINTERNET h; ~H() { if (h) CloseHandle(h); } };
+  auto bad = [&] { why = fmt("WinHTTP %lu", (unsigned long)GetLastError()); return std::string("no_connection"); };
+  H s{ Open(L"NoBitsLeft/" NBL_WIDE(NBL_VERSION), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0) };
+  if (!s.h) return bad();
+  SetTimeouts(s.h, 10000, 10000, 15000, 15000);
+  H c{ Connect(s.h, widen(host).c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0) };
+  if (!c.h) return bad();
+  H r{ OpenRequest(c.h, L"GET", widen(path).c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE) };
+  if (!r.h || !SendRequest(r.h, L"Cache-Control: no-cache\r\n", (DWORD)-1, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) || !ReceiveResponse(r.h, nullptr)) return bad();
+  DWORD status = 0, sz = sizeof(status);
+  QueryHeaders(r.h, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &sz, WINHTTP_NO_HEADER_INDEX);
+  if (status != 200) { why = fmt("HTTP %lu", (unsigned long)status); return "no_connection"; }
+  const double t0 = now_s();
+  for (;;) {
+    char b[16384];
+    DWORD n = 0;
+    if (!ReadData(r.h, b, sizeof(b), &n)) return bad();
+    if (!n) return "";
+    text.append(b, n);
+    if (text.size() > max || now_s() - t0 > 60) { why = text.size() > max ? "too big" : "> 60 s"; text.clear(); return "no_connection"; }
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Drives and volumes
 
 bool is_winpe()
@@ -584,6 +723,44 @@ static const char * bus_name(int b)
   }
 }
 
+// Which stick or adapter is it? The disk itself does not know, but the USB device it hangs on does
+static void usb_ids(Drive & d)
+{
+  static const GUID DISKS = { 0x53f56307, 0xb6bf, 0x11d0, { 0x94, 0xf2, 0x00, 0xa0, 0xc9, 0x1e, 0xfb, 0x8b } };
+  HDEVINFO s = SetupDiGetClassDevsW(&DISKS, nullptr, nullptr, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
+  if (s == INVALID_HANDLE_VALUE) return;
+  SP_DEVICE_INTERFACE_DATA i{};
+  i.cbSize = sizeof(i);
+  for (DWORD n = 0; SetupDiEnumDeviceInterfaces(s, nullptr, &DISKS, n, &i); n++) {
+    std::vector<uint8_t> b(4096);
+    auto * p = (SP_DEVICE_INTERFACE_DETAIL_DATA_W *)b.data();
+    p->cbSize = sizeof(*p);
+    SP_DEVINFO_DATA dev{};
+    dev.cbSize = sizeof(dev);
+    if (!SetupDiGetDeviceInterfaceDetailW(s, &i, p, (DWORD)b.size(), nullptr, &dev)) continue;
+    HANDLE h = CreateFileW(p->DevicePath, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) continue;
+    STORAGE_DEVICE_NUMBER no{};
+    DWORD got = 0;
+    const bool ok = DeviceIoControl(h, IOCTL_STORAGE_GET_DEVICE_NUMBER, nullptr, 0, &no, sizeof(no), &got, nullptr);
+    CloseHandle(h);
+    if (!ok || no.DeviceType != FILE_DEVICE_DISK || (int)no.DeviceNumber != d.num) continue;
+    DEVINST x = dev.DevInst;
+    for (int up = 0; up < 4 && CM_Get_Parent(&x, x, 0) == CR_SUCCESS; up++) {
+      wchar_t id[1024] = L"";              // several texts, the longest first: USB\VID_152D&PID_0583&REV_0214
+      ULONG sz = sizeof(id) - 2 * sizeof(wchar_t);
+      if (CM_Get_DevNode_Registry_PropertyW(x, CM_DRP_HARDWAREID, nullptr, id, &sz, 0) != CR_SUCCESS || _wcsnicmp(id, L"USB\\VID_", 8)) continue;
+      unsigned v = 0, q = 0, r = 0;
+      const int k = swscanf(id + 8, L"%4x&PID_%4x&REV_%4x", &v, &q, &r);
+      if (k >= 2) { d.usb_vendor = (int)v; d.usb_product = (int)q; }
+      if (k == 3) d.usb_version = (int)r;
+      break;
+    }
+    break;
+  }
+  SetupDiDestroyDeviceInfoList(s);
+}
+
 bool get_drive(int n, Drive & d)
 {
   HANDLE h = open_disk(n, false);
@@ -655,6 +832,7 @@ bool get_drive(int n, Drive & d)
   CloseHandle(h);
   if (!d.size)
     return false;
+  if (d.bustype == BUS_USB) usb_ids(d);
   const bool ok = identify_drive(d);
   // Intel's driver says "RAID" about everything it touches, even a lonely SSD. The drive itself just told
   // us what it is. A real array does not answer such questions and stays "RAID"
@@ -850,14 +1028,14 @@ bool nvme_identify(const Drive & d, uint32_t cns, uint32_t nsid, uint8_t * buf)
   return stornvme_query(d, NVMeDataTypeIdentify, cns, nsid, buf, 4096);
 }
 
-bool nvme_sanitize_log(const Drive & d, uint8_t * buf)
+bool nvme_log(const Drive & d, uint8_t page, uint8_t * buf, unsigned size)
 {
-  memset(buf, 0, 512);
+  memset(buf, 0, size);
   if (d.rst) {
-    NvmeResult r = rst_nvme(d, 0x02, 0xffffffff, ((512 / 4 - 1) << 16) | 0x81, 0, buf, 512, 30);
+    NvmeResult r = rst_nvme(d, 0x02, 0xffffffff, ((size / 4 - 1) << 16) | page, 0, buf, size, 30);
     return r.sent && !r.status;
   }
-  return stornvme_query(d, NVMeDataTypeLogPage, 0x81, 0, buf, 512);
+  return stornvme_query(d, NVMeDataTypeLogPage, page, 0, buf, size);
 }
 
 NvmeResult nvme_admin(const Drive & d, uint8_t opcode, uint32_t nsid, uint32_t cdw10, unsigned timeout_s)

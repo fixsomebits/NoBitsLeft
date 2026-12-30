@@ -6,6 +6,7 @@
 #include "verify.h"
 #include "judge.h"
 #include "surface.h"
+#include "health.h"
 
 namespace nbl {
 
@@ -68,6 +69,8 @@ struct EraseResult {
   bool already_empty = false;            // only_if_data: read completely, nothing found, nothing written
   bool held = false;                     // see EraseOptions::hold_frozen
   std::vector<Msg> warnings;
+  Health health_before, health_after;    // only for the report; nothing is decided by them
+  bool have_health_after = false;
 };
 
 // The honest answer in one word: "erased" (verified, and there was something to erase),

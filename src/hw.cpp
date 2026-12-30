@@ -93,9 +93,12 @@ void parse_ata_identify(const uint16_t * w, AtaInfo & a)
   a.san_block = a.san_feature && ((w[59] >> 15) & 1);
   a.rpm = w[217];
   a.trim = w[169] & 1;
+  a.smart = (w[83] & 0xc000) == 0x4000 && (w[82] & 1);
+  a.smart_on = a.smart && (w[85] & 1);
+  a.logs = (w[84] & 0xc000) == 0x4000 && (w[84] & 0x20);
+  a.sector = 512;
+  if ((w[106] & 0xd000) == 0x5000) { const uint32_t n = w[117] | (uint32_t)w[118] << 16; if (n >= 256 && n <= 4096) a.sector = n * 2; }
 }
-
-static bool realtek_nvme_in(const Drive & d, uint8_t opcode, uint8_t cdw10, uint8_t * out, unsigned size);
 
 // Reads the identify data from the drive itself (d.bustype, d.rst, d.size must be set)
 bool identify_drive(Drive & d)
@@ -110,6 +113,7 @@ bool identify_drive(Drive & d)
     d.nvme.oacs = le16(id + 256);
     d.nvme.sanicap = le32(id + 328);
     d.nvme.fna = id[524];
+    d.nvme.warn_temp = le16(id + 266);
     d.nvme.nn = le32(id + 516);
     memcpy(&d.nvme.tnvmcap, id + 280, 8);   // low 8 bytes of the 16-byte fields are enough
     memcpy(&d.nvme.unvmcap, id + 296, 8);
@@ -360,9 +364,10 @@ std::string ata_res_str(const AtaResult & r)
   return fmt("Status=0x%02x Error=0x%02x%s", r.status, r.error, (r.status & 0x01) ? L(" (rejected)", " (abgelehnt)") : "");
 }
 
-// Realtek RTL9210/9220 USB bridge: NVMe admin command with data-in (secret handshake 0xE4,
-// as in smartmontools "-d sntrealtek"); read-only use: Identify Controller
-static bool realtek_nvme_in(const Drive & d, uint8_t opcode, uint8_t cdw10, uint8_t * outp, unsigned size)
+// Realtek RTL9210/9220 USB bridge: NVMe admin command with data-in (secret handshake 0xE4, follows
+// lib/scsinvme.cpp of smartmontools, Copyright (C) 2018 Harry Mallon, 2020-26 Christian Franke, GPL-2.0-or-later,
+// as in smartmontools "-d sntrealtek"); read-only use: Identify Controller, Get Log Page
+bool realtek_nvme_in(const Drive & d, uint8_t opcode, uint8_t cdw10, uint8_t * outp, unsigned size)
 {
   uint8_t cdb[16] = { 0xe4, (uint8_t)(size & 0xff), (uint8_t)(size >> 8), opcode, cdw10 };
   uint8_t st = 0xff, sense[64];

@@ -39,6 +39,7 @@ static void usage()
   out("  NoBitsLeft erase <drive> [options]   %s\n", L("erase the drive (ALL DATA IS LOST)", "Laufwerk löschen (ALLE DATEN GEHEN VERLOREN)"));
   out("  NoBitsLeft erase <drive> <drive> ...  %s\n\n", L("erase several drives at the same time", "mehrere Laufwerke gleichzeitig löschen"));
   out("  NoBitsLeft unfreeze [options]        %s\n\n", L("sleep briefly to unfreeze SATA drives (ATA Secure Erase)", "kurz schlafen, um SATA-Laufwerke aufzutauen (ATA Secure Erase)"));
+  out("  NoBitsLeft update-database           %s\n\n", L("get the latest drive database of smartmontools (Internet)", "neueste Laufwerksdatenbank von smartmontools holen (Internet)"));
   out("  <drive>                       %s\n\n", ON_WINDOWS ? L("disk number (Disk Management), disk<N> or serial number", "Datenträgernummer (Datenträgerverwaltung), disk<N> oder Seriennummer")
                                                     : L("device (/dev/sda or sda) or serial number", "Gerät (/dev/sda oder sda) oder Seriennummer"));
   out("%s\n", L("Options:", "Optionen:"));
@@ -103,6 +104,7 @@ static int cmd_list()
     if (!os_list_note().empty()) out("%s\n", os_list_note().c_str());
     return EXIT_NO_DRIVE;
   }
+  const std::vector<Health> hs = list_health(drives);
   for (const auto & d : drives) {
     Plan p = make_plan(d, pe);
     out("%s: %s, %s, %s%s\n", d.label().c_str(), d.name().c_str(), size_str(d.size).c_str(), d.bus.c_str(),
@@ -115,6 +117,8 @@ static int cmd_list()
       out("\n   %s %s\n", L("erase:", "löschen:"), L("not possible (see NoBitsLeft info)", "nicht möglich (siehe NoBitsLeft info)"));
     else
       out("\n   %s %s\n", L("erase:", "löschen:"), p.methods.empty() ? "-" : method_text(p.methods.front()).c_str());
+    const Health & h = hs[(size_t)(&d - &drives[0])];
+    out("   %s %s%s\n", L("health:", "Zustand:"), health_text(h.level).c_str(), h.level > Health::Good ? (" - " + h.findings[0].text).c_str() : "");
   }
   if (!windows_location_problem().empty()) out("\n%s\n", windows_location_problem().c_str());
   auto empty = disks_without_media();
@@ -142,7 +146,7 @@ static int cmd_info(const Drive & d)
   out("  %s %s%s\n", pad(L("Connection:", "Anschluss:"), 22).c_str(), d.bus.c_str(), d.driver.empty() ? "" : (", " + std::string(L("driver ", "Treiber ")) + d.driver).c_str());
   out("  %s %s\n", pad(L("Type:", "Art:"), 22).c_str(), d.seek_known ? (d.seek_penalty ? L("hard disk", "Festplatte") : "SSD/Flash") : "?");
   std::string f = flags_str(d);
-  if (!f.empty()) out("  %s %s\n", pad(L("State:", "Zustand:"), 22).c_str(), f.c_str());
+  if (!f.empty()) out("  %s %s\n", pad(L("Flags:", "Merkmale:"), 22).c_str(), f.c_str());
   if (!d.volumes.empty()) {
     out("  %s\n", L("Volumes:", "Volumes:"));
     for (const auto & v : d.volumes)
@@ -151,6 +155,10 @@ static int cmd_info(const Drive & d)
           v.pagefile ? (ON_WINDOWS ? L("  page file", "  Auslagerungsdatei") : L("  swap in use", "  Swap aktiv")) : "",
           v.used_by.empty() ? "" : (L("  used by ", "  benutzt von ") + v.used_by).c_str());
   }
+  const Health h = read_health(d);
+  out("  %s %s\n", pad(L("Health:", "Zustand:"), 22).c_str(), health_text(h.level).c_str());
+  for (const auto & f : h.findings) out("    - %s\n", f.text.c_str());
+  for (const auto & l : health_facts(h)) out("    %s\n", l.c_str());
   out("  %s\n", L("Erase functions of the drive:", "Löschfunktionen des Laufwerks:"));
   for (const auto & l : capability_lines(d)) out("    %s\n", l.c_str());
   out("  %s%s\n", L("Plan (in this order):", "Plan (in dieser Reihenfolge):"), pe ? " [WinPE]" : "");
@@ -222,6 +230,7 @@ static void read_report(ReadReport & r, const std::string & path)
   if (path.empty()) return;
   uint32_t e = 0;
   r.finished = now_str();
+  r.health = read_health(r.drive);
   if (write_read_report(path, r, e)) out("%s %s\n", L("Report:", "Protokoll:"), path.c_str());
   else out("%s %s: %s\n", L("Report could not be written:", "Protokoll konnte nicht geschrieben werden:"), path.c_str(), err_str(e).c_str());
 }
@@ -633,9 +642,15 @@ int nbl::program_main(const std::vector<std::string> & args)
     else { out("%s \"%s\"\n", L("unknown option", "unbekannte Option"), a.c_str()); return EXIT_USAGE; }
   }
 
-  if (cmd != "list" && cmd != "info" && cmd != "check" && cmd != "scan" && cmd != "erase" && cmd != "unfreeze") { usage(); return EXIT_USAGE; }
+  if (cmd != "list" && cmd != "info" && cmd != "check" && cmd != "scan" && cmd != "erase" && cmd != "unfreeze" && cmd != "update-database") { usage(); return EXIT_USAGE; }
   if (!os_is_admin()) { out("%s\n", ON_WINDOWS ? L("NoBitsLeft must be run as administrator.", "NoBitsLeft muss als Administrator ausgeführt werden.")
                                          : L("NoBitsLeft must be run as root (sudo).", "NoBitsLeft muss als root ausgeführt werden (sudo).")); return EXIT_NO_ADMIN; }
+  if (cmd == "update-database") {
+    out("%s\n", L("Asking smartmontools for the latest drive database ...", "Die neueste Laufwerksdatenbank wird bei smartmontools abgefragt ..."));
+    const DbUpdate u = db_update();
+    out("%s\n", database_text(u).c_str());
+    return u.result == "updated" || u.result == "current" ? EXIT_OK : EXIT_NOT_ERASED;
+  }
   os_autoplay_repair();                 // whatever a run that died has left behind
   os_power_repair();
   // Keep the PC awake while NoBitsLeft runs (long overwrites and checks)

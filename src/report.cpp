@@ -3,6 +3,7 @@
 // Copyright (c) 2026 Markus Debus
 #include "report.h"
 #include "os.h"
+#include <algorithm>
 
 namespace nbl {
 
@@ -75,6 +76,28 @@ static void drive_table(std::string & h, const Drive & d, const char * volumes)
     h += "</table>\n";
   }
 
+}
+
+// One column, or two: before and after the erase
+static void health_table(std::string & h, const Health & b, const Health * a)
+{
+  auto cell = [](const Health & x) {
+    std::string s = "<b>" + esc(health_text(x.level)) + "</b>";
+    for (const auto & f : x.findings) s += "<br>" + esc(f.text);
+    return s;
+  };
+  h += "<h2>" + esc(L("Health of the drive", "Zustand des Laufwerks")) + "</h2><table>\n";
+  auto line = [&](const std::string & k, const std::string & x, const std::string & y) { h += "<tr><th>" + k + "</th><td>" + x + "</td>" + (a ? "<td>" + y + "</td>" : "") + "</tr>\n"; };
+  if (a) line("", std::string("<b>") + L("before", "vorher") + "</b>", std::string("<b>") + L("afterwards", "nachher") + "</b>");
+  line(esc(L("Rating", "Bewertung")), cell(b), a ? cell(*a) : "");
+  auto split = [](const std::string & s) { const size_t p = s.find(": "); return std::make_pair(s.substr(0, p), p == std::string::npos ? std::string() : s.substr(p + 2)); };
+  std::vector<std::string> names;
+  std::vector<std::pair<std::string, std::string>> fb, fa;
+  for (const auto & s : health_facts(b)) { fb.push_back(split(s)); names.push_back(fb.back().first); }
+  if (a) for (const auto & s : health_facts(*a)) { fa.push_back(split(s)); if (std::find(names.begin(), names.end(), fa.back().first) == names.end()) names.push_back(fa.back().first); }
+  auto get = [](const std::vector<std::pair<std::string, std::string>> & v, const std::string & k) { for (const auto & x : v) if (x.first == k) return x.second; return std::string("-"); };
+  for (const auto & n : names) line(esc(n), esc(get(fb, n)), esc(get(fa, n)));
+  h += "</table>\n<p><small>" + esc(L("Values that the drive itself reports (S.M.A.R.T.). They do not affect the result above.", "Werte, die das Laufwerk selbst meldet (SMART). Auf das Ergebnis oben haben sie keinen Einfluss.")) + "</small></p>\n";
 }
 
 static void log_and_end(std::string & h, const std::string & last = "")
@@ -184,6 +207,7 @@ bool write_report(const std::string & path, const EraseResult & r, const EraseOp
     for (const auto & w : r.warnings) h += "<li>" + esc(w) + "</li>\n";
     h += "</ul></div>\n";
   }
+  if (r.refused.empty() || r.cancelled) health_table(h, r.health_before, r.have_health_after ? &r.health_after : nullptr);
   if (!r.plan.notes.empty() || !r.plan.alternatives.empty()) {
     h += "<h2>" + esc(L("Erase functions of the drive", "Löschfunktionen des Laufwerks")) + "</h2><ul>\n";
     for (const auto & n : r.plan.notes) h += "<li>" + esc(n) + "</li>\n";
@@ -249,6 +273,7 @@ bool write_read_report(const std::string & path, const ReadReport & r, uint32_t 
   }
   h += "</table>\n";
   h += "<p><small>" + esc(L("The kind of data is an estimate, not a proof. Contents are never stored.", "Die Art der Daten ist eine Einschätzung, kein Beweis. Inhalte werden nie gespeichert.")) + "</small></p>\n";
+  health_table(h, r.health, nullptr);
   log_and_end(h);
   return os_write_file(path, h, err);
 }

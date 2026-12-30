@@ -20,6 +20,13 @@ Additional term pursuant to section 7(b) of the GNU GPL version 3:
 
 Third-party software in the programs (license texts: third-party-licenses.txt):
 
+  Command line programs:  drive database (drivedb.h) of smartmontools, and code that follows
+                          smartmontools: how the attributes of a drive are read and named, and how
+                          NVMe drives in USB adapters are asked. https://www.smartmontools.org
+                          Copyright (C) 1999-2000 Michael Cornwell, 2000 Andre Hedrick,
+                          2002-11 Bruce Allen, 2003-11 Philip Williams, 2018 Harry Mallon,
+                          2008-26 Christian Franke. GNU GPL version 2 or later, used here under
+                          version 3. The additional term above does not apply to these parts.
   All programs:           JSON for Modern C++, Copyright (c) 2013-2023 Niels Lohmann (MIT);
                           GCC runtime libraries (GPL with GCC Runtime Library Exception)
   Graphical interface:    wxWidgets (wxWindows Library Licence 3.1) with libpng, zlib,

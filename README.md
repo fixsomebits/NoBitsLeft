@@ -21,6 +21,8 @@ NoBitsLeft. It shows all drives in a table that can be sorted, searched and filt
   (other kinds of confirmation can be chosen), and a last warning has to be confirmed.
 - **Frozen SATA drives** can be unfrozen by a short sleep of the computer, before the erase or
   right at the start.
+- **Health:** good, caution or bad, with the reasons, for every drive that answers. Before and after an
+  erase it is also in the report.
 - **What is going on:** progress, speed, remaining time and every step are shown for each drive.
 - **Languages:** English, German, French, Spanish, Italian, Portuguese, Dutch, Polish, Czech and
   Swedish.
@@ -56,6 +58,7 @@ NoBitsLeft check <drive> [options]   read-only: is the drive empty, and if not, 
 NoBitsLeft scan  <drive> [options]   read-only: can every sector be read? Shows defects and what is on the drive
 NoBitsLeft erase <drive> [options]   erase the drive (ALL DATA IS LOST)
 NoBitsLeft unfreeze [options]        sleep briefly to unfreeze SATA drives
+NoBitsLeft update-database           get the latest drive database of smartmontools (Internet)
 ```
 
 `<drive>` is the disk number (as in Disk Management), `disk<N>`, or the
@@ -147,6 +150,34 @@ and checks after erasing that it is gone. The report says so. This also exposes
 sticks with less capacity than they claim. If the drive is not erased after all, or before it is checked
 whether an empty drive has to be overwritten, the test data is removed again. `--no-test-data` turns it off;
 `check` and `scan` never write anything to the drive.
+
+Health: `list`, `info`, the GUI and the reports show what a drive says about itself (S.M.A.R.T.), rated as
+
+- **bad:** the drive reports that it is failing, a value has reached its limit, a critical warning
+  (NVMe), or the last self-test found a defect
+- **caution:** reallocated, pending or uncorrectable sectors, media errors, 90 % of the life time used up, too hot
+- **unknown:** the drive does not say, or an adapter or driver does not pass it on
+
+This is only a hint. It never changes how or whether a drive is erased, nor the result. After erasing, the report
+compares: pending sectors usually disappear, because the drive has written them again or replaced
+them; more reallocated sectors mean that it is getting old. Nothing is written for this and no self-test
+is started, and a drive that this NoBitsLeft is working on is not asked. (It does not know about a second NoBitsLeft: do not call `list` or
+`info` in another console while a drive is being erased.) NVMe drives in USB adapters are only asked if the chip (JMicron, ASMedia, Realtek) is certain, because the wrong
+question can make an adapter hang. For all the details of a drive use
+[DriveToolbox](https://github.com/fixsomebits/DriveToolbox).
+
+### Internet connection
+
+What many values of a SATA drive mean depends on the model. NoBitsLeft contains the drive database of
+[smartmontools](https://www.smartmontools.org) for this, so it works offline. It only connects to the Internet
+
+- if you call `update-database` or the menu "Drives - Update the drive database",
+- or once a week after the start of the GUI, if you have switched on "Update the drive database automatically"
+  (off by default).
+
+The file is loaded from the smartmontools project on GitHub (on Linux with `curl`) and only accepted with a valid
+signature of the project and if it is newer. It is stored where only administrators can write
+(`%ProgramData%\NoBitsLeft`, `/var/lib/NoBitsLeft`). Nothing about you or your drives is sent.
 
 ## Warning
 
@@ -296,10 +327,16 @@ everything that depends on the operating system is behind `src/os.h`
   Until then, `hdparm -N /dev/sdX` shows an HPA on Linux.
 - Bootable Linux medium for system drives
 
+## Thanks
+
+To Christian Franke and everybody who has been maintaining
+[smartmontools](https://www.smartmontools.org) and its drive database for so many years. Without their work, NoBitsLeft
+would not know what the numbers of all these drives mean.
+
 ## License
 
 GPL-3.0-or-later with an additional attribution term pursuant to section 7(b),
-see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE). Licenses of the libraries used:
-`third-party-licenses.txt`.
+see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE). Licenses of the libraries used and of the
+drive database of smartmontools (GPL-2.0-or-later): `third-party-licenses.txt`.
 
 Contact: info@fixsomebits.net

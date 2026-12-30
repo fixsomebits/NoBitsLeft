@@ -42,6 +42,12 @@ std::string os_computer_name();
 std::string os_version();                           // for the report
 bool os_write_file(const std::string & path, const std::string & text, uint32_t & err);
 
+// A file that only administrators can change (ProgramData, /var/lib)
+bool os_read_data(const char * name, size_t max, std::string & text);
+bool os_write_data(const char * name, const std::string & text, std::string & why);
+// HTTPS, the certificate is checked. "": fine, otherwise "no_connection" or "no_curl" (Linux: the program is missing)
+std::string os_download(const std::string & host, const std::string & path, size_t max, std::string & text, std::string & why);
+
 // Drives: all drives with volumes; get_drive() fills the basic data and then calls identify_drive()
 std::vector<Drive> os_list_drives();
 bool os_read_drive(int num, Drive & d);              // one drive with its volumes; several threads may do this at once

@@ -11,7 +11,7 @@
 
 namespace nbl {
 
-bool g_de = false;
+std::atomic<bool> g_de{ false };
 
 bool set_language(const std::string & code)
 {

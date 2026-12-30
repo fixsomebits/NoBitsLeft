@@ -35,6 +35,7 @@ struct NvmeInfo {
   uint16_t oacs = 0;              // bit 1 Format NVM, bit 0 Security
   uint32_t nn = 0;                // NN: highest *possible* namespace ID. NOT the number in use - classic spec trap
   uint64_t tnvmcap = 0, unvmcap = 0;   // total / unallocated NVM capacity (0 = not reported)
+  uint16_t warn_temp = 0;         // warning temperature in Kelvin (0 = not given)
   uint32_t nsid = 0;              // namespace ID of this disk (Linux; 0 = not known)
   bool single_ns = false;         // only this disk's namespace holds data (NN = 1, or capacity check)
   bool format_supported() const { return oacs & 2; }
@@ -50,6 +51,9 @@ struct AtaInfo {
   unsigned erase_min = 0, erase_enh_min = 0;   // drive's estimate in minutes (0 = unknown)
   bool san_feature = false, san_crypto = false, san_block = false, san_overwrite = false;
   bool trim = false;
+  bool smart = false, smart_on = false;        // S.M.A.R.T. supported, switched on
+  bool logs = false;                           // READ LOG EXT
+  unsigned sector = 512;                       // logical sector, as the drive itself counts
   unsigned rpm = 0;               // 1 = SSD (yes, really: ATA says "1 rpm" for "no moving parts"), 0 = unknown, else rotation rate
 };
 
@@ -62,6 +66,7 @@ struct Drive {
   std::string layout_id;          // MBR disk signature or GPT disk GUID ("" if none)
   std::string bridge_model;       // NVMe drive behind a USB bridge
   int bustype = 0;
+  int usb_vendor = -1, usb_product = -1, usb_version = -1;   // of the stick or the adapter; -1 = not known
   uint64_t size = 0;
   uint32_t sector = 512;
   int partitions = 0;
@@ -120,7 +125,9 @@ std::vector<std::string> disks_without_media();
 struct NvmeResult { bool sent = false, timed_out = false; uint32_t err = 0; uint32_t dw0 = 0, status = 0; std::string how; };
 std::string nvme_status_str(uint32_t st);
 bool nvme_identify(const Drive & d, uint32_t cns, uint32_t nsid, uint8_t * buf);
-bool nvme_sanitize_log(const Drive & d, uint8_t * buf);
+bool nvme_log(const Drive & d, uint8_t page, uint8_t * buf, unsigned size);     // size: a multiple of 4, at most 4096
+inline bool nvme_sanitize_log(const Drive & d, uint8_t * buf) { return nvme_log(d, 0x81, buf, 512); }
+bool realtek_nvme_in(const Drive & d, uint8_t opcode, uint8_t cdw10, uint8_t * buf, unsigned size);    // Realtek USB bridge, read-only
 NvmeResult nvme_admin(const Drive & d, uint8_t opcode, uint32_t nsid, uint32_t cdw10, unsigned timeout_s);
 
 // ATA pass-through

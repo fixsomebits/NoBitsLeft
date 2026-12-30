@@ -947,6 +947,8 @@ bool erase_drive(const Drive & d, const EraseOptions & o, EraseResult & r, Volum
     if (!why.empty()) { unlock_volumes(locks); r.refused = why; return finish(false); }
   }
 
+  r.health_before = read_health(d);
+
   // Cancelled before the first erase command. The old data is untouched, but an empty drive may now
   // hold our test data (finish() says so)
   // Test data on a drive that is not erased would make an empty drive look like a full one, next time and forever
@@ -1177,6 +1179,17 @@ bool erase_drive(const Drive & d, const EraseOptions & o, EraseResult & r, Volum
   if (r.used < 0 && (r.attempts.empty() || (!r.attempts.back().stop && !r.attempts.back().password_left))) drop_test_data();
   unlock_volumes(locks);
   refresh_drive(d.num);
+  // Has it survived? Not a question for a drive that may still be busy, or that is another one now
+  if (!r.attempts.empty() && !r.attempts.back().stop && !r.attempts.back().password_left) {
+    Drive now;
+    if (get_drive(d.num, now) && same_drive(now, d)) {
+      r.health_after = read_health(now);
+      r.have_health_after = true;
+      bool bad = false;
+      for (const auto & a : r.attempts) bad |= !a.bad.empty();
+      try { for (const auto & m : health_changes(r.health_before, r.health_after, bad)) r.warnings.push_back(m); } catch (...) {}
+    }
+  }
   return finish(r.used >= 0);
 }
 

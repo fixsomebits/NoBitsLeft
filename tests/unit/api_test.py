@@ -61,6 +61,16 @@ check("hard disks", {k for k, d in by.items() if d["hard_disk"]} == {k for k in 
 check("frozen, but sanitize works", "frozen" in by["DEMO-SA-0007"]["flags"] and by["DEMO-SA-0007"]["own_erase"] and [x["code"] for x in by["DEMO-SA-0007"]["notes"] if x["code"].startswith("frozen")] == ["frozen_harmless"] and not by["DEMO-SA-0007"]["alternatives"], by["DEMO-SA-0007"])
 check("frozen matters", not by["DEMO-SA-0007"]["frozen_matters"] and by["DEMO-SA-0008"]["frozen_matters"])
 check("frozen", "frozen" in by["DEMO-SA-0008"]["flags"] and "frozen" in [x["code"] for x in by["DEMO-SA-0008"]["notes"]])
+health = {k: d["health"]["level"] for k, d in by.items()}
+check("health", health["DEMO-NV-0002"] == "good" and health["DEMO-HD-0018"] == "caution" and health["DEMO-NV-0005"] == "caution" and health["DEMO-HD-0019"] == "bad" and health["DEMO-US-0022"] == "unknown", health)
+check("health: reasons", all(d["health"]["findings"] for d in ds if d["health"]["level"] != "good") and all(x["code"] and x["level"] for d in ds for x in d["health"]["findings"]))
+check("health: numbers", by["DEMO-NV-0002"]["health"]["hours"] > 0 and by["DEMO-NV-0002"]["health"]["written"] > 0 and by["DEMO-HD-0018"]["health"]["pending"] == 8 and "wear" not in by["DEMO-HD-0018"]["health"] and "hours" not in by["DEMO-US-0022"]["health"], by["DEMO-HD-0018"]["health"])
+check("database in hello", h.get("database", "").startswith("8.0/"), h)
+n.send({"cmd": "update_database", "tag": 7})
+n.send({"cmd": "update_database"})
+check("only one update at a time", n.wait("error").get("code") == "busy")
+u = n.wait("database")
+check("update", u.get("result") == "current" and u.get("tag") == 7 and u.get("version") == h.get("database"), u)
 check("every message has a code", all(x["code"] for d in ds for k in ("notes", "alternatives", "refused") for x in d[k]))
 
 # Requests that must not start anything
@@ -135,6 +145,15 @@ n.wait("idle")
 last = {e["drive"]: e for e in n.seen if e["event"] == "result" and e.get("verify") == "auto"}
 kinds = [last.get(by[s]["id"], {}).get("judgement", {}).get("kind") for s in ("DEMO-NV-0003", "DEMO-NV-0004", "DEMO-NV-0005", "DEMO-SA-0009", "DEMO-US-0022")]
 check("judgement", kinds == ["data", "encrypted", "random", "pattern", "data"], kinds)
+# Pending sectors are gone after overwriting: that is said, and it is no reason to worry
+n.send({"cmd": "erase", "drives": [order("DEMO-HD-0018", methods=["overwrite"], verify="quick")]})
+r = n.wait("result", drive=by["DEMO-HD-0018"]["id"], timeout=110)
+codes = [w["code"] for w in r.get("warnings", [])]
+check("health before and after", r.get("health_before", {}).get("pending") == 8 and r.get("health_after", {}).get("pending") == 0 and r["now"]["health"] == r["health_after"], r)
+check("what has changed", "hc_pending_less" in codes and "hc_reallocated_more" in codes and "hc_worse" not in codes and r.get("result") == "erased", codes)
+n.wait("idle")
+n.send({"cmd": "list"})
+by = {d["serial"]: d for d in n.wait("drives")["drives"]}
 # Error check: a good one, a bad one and one that is about to become bad
 n.send({"cmd": "scan", "drives": [order(s) for s in ("DEMO-HD-0017", "DEMO-HD-0018", "DEMO-HD-0019")]})
 n.wait("idle")

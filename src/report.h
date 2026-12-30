@@ -19,6 +19,7 @@ struct ReadReport {
   CheckResult check;
   SurfaceResult surface;
   std::string started, finished;
+  Health health;
 };
 bool write_read_report(const std::string & path, const ReadReport & r, uint32_t & err);
 

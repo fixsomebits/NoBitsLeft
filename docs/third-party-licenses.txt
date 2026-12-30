@@ -1,4 +1,47 @@
-Licenses of the libraries contained in the programs of NoBitsLeft
+Licenses of the libraries and other works contained in the programs of NoBitsLeft
+
+
+==============================================================================
+smartmontools  -  https://www.smartmontools.org
+in the command line programs
+==============================================================================
+
+1. The drive database drivedb.h, unchanged. Where it comes from:
+   https://github.com/smartmontools/smartmontools/tree/drivedb/8.0
+
+   Copyright (C) 2003-11 Philip Williams, Bruce Allen
+   Copyright (C) 2008-26 Christian Franke
+
+2. Parts of src/drivedb.cpp, src/health.cpp and src/hw.cpp follow lib/atacmds.cpp,
+   lib/knowndrives.cpp, lib/scsinvme.cpp and src/ataprint.cpp of smartmontools:
+   how the database is searched, how attributes are read and named, and how NVMe
+   drives in USB adapters are asked. Rewritten for NoBitsLeft in December 2026.
+
+   Copyright (C) 1999-2000 Michael Cornwell
+   Copyright (C) 2000 Andre Hedrick
+   Copyright (C) 2002-11 Bruce Allen
+   Copyright (C) 2003-11 Philip Williams, Bruce Allen
+   Copyright (C) 2018 Harry Mallon
+   Copyright (C) 2008-26 Christian Franke
+
+SPDX-License-Identifier: GPL-2.0-or-later
+
+This program is free software; you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation; either version 2 of the License, or (at your option) any later
+version. It is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE.
+
+NoBitsLeft uses it under version 3 of the License, see the file LICENSE. The
+additional term of NoBitsLeft (see NOTICE) does not apply to these parts.
+Version 2: https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+The complete source code of NoBitsLeft, with the drive database:
+https://github.com/fixsomebits/NoBitsLeft
+
+Many thanks to Christian Franke and everybody who has been maintaining
+smartmontools and its drive database for so many years!
+
 
 
 ==============================================================================
