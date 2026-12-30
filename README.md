@@ -278,6 +278,16 @@ everything that depends on the operating system is behind `src/os.h`
 
 ## Roadmap
 
+- **Warn about hidden areas (HPA/DCO), still open.** Mainly older SATA and IDE hard disks can report less capacity
+  than they have. The rest at the end is invisible to Windows and Linux:
+  - HPA (Host Protected Area): used e.g. by computer manufacturers for a recovery system
+  - DCO (Device Configuration Overlay): makes a drive look like a smaller model
+
+  At the moment NoBitsLeft does not detect such areas. Overwriting and verification only reach the visible part, and
+  the result can be "erased and verified" although old data is left in the hidden part. The plan is to
+  ask the drive for its real size and to show a warning in the program and in the report if it is larger
+  than the visible size, or if the drive does not answer this question (some drivers and USB adapters may block it).
+  Until then, `hdparm -N /dev/sdX` shows an HPA on Linux.
 - Bootable Linux medium for system drives
 
 ## License
