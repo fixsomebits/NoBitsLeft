@@ -447,10 +447,12 @@ RESULT: ERASED and verified - Overwrite</code></pre>
 <h3>A drive no longer answers after erasing</h3>
 <p>Switch the computer off completely, including USB adapters, wait a moment, switch it on and check the drive (<em>Read everything</em>).</p>
 <h3 id="locked">A drive stays locked with a password</h3>
-<p>The password is in the erase report, unless a power failure prevented it: then it is one of the two in <a href="#password">this table</a>, normally <code>password</code>. First try to erase the drive again. Otherwise any tool that supports ATA security can unlock it, on Linux for example:</p>
+<p>The password is in the erase report, unless a power failure prevented it: then it is one of the two in <a href="#password">this table</a>, normally <code>password</code>. NoBitsLeft refuses a drive with a password, so remove the password first. Any tool that supports ATA security can do that, for example on Linux (a live system on a USB stick is enough):</p>
 <pre><code>hdparm --user-master u --security-unlock password /dev/sdX
 hdparm --user-master u --security-disable password /dev/sdX</code></pre>
-<p>If it was erased in WinPE, put <code>AutoATAWindowsString12345678901</code> in place of <code>password</code> in both lines.</p>
+<p>If it was erased in WinPE, put <code>AutoATAWindowsString12345678901</code> in place of <code>password</code> in both lines. Afterwards erase the drive again with NoBitsLeft. After five wrong passwords the drive has to be switched off and on.</p>
+<h3 id="hidden">Areas hidden by the drive</h3>
+<p>Some computer manufacturers make a hard disk look smaller than it is and hide a recovery system at its end (HPA or DCO). The operating system does not see this area, so overwriting and checking do not reach it, and NoBitsLeft does not detect it. If in doubt, compare the size with the label of the drive. On Linux, <code>hdparm -N /dev/sdX</code> shows a hidden area.</p>
 
 <h2 id="cli">Command line</h2>
 <pre><code>NoBitsLeft list                      list drives
@@ -474,7 +476,6 @@ NoBitsLeft erase /dev/sdb --method overwrite --only-if-data         leave an emp
 <ul>
 <li>If that folder cannot be written, e.g. on a write-protected stick or in <code>/usr/bin</code>, the settings go to the user's own folder: <code>%APPDATA%\NoBitsLeft.ini</code> on Windows, <code>~/.config/NoBitsLeft.conf</code> on Linux. A <code>NoBitsLeft.ini</code> next to the program then supplies the defaults.</li>
 <li>Reports go into the folder <code>Reports</code> next to the program. If nothing can be written there, they go to your documents folder. Another folder is only stored if you choose one. If it is below the program folder, it is stored relative to it, so a changed drive letter does not matter. If a stored folder does not exist on this computer, the default is used.</li>
-<li>Settings of older versions (registry, <code>~/.config</code>) are taken over once. The registry key is removed afterwards.</li>
 </ul>
 <p><em>Force overwriting</em> is not stored.</p>
 <hr><p>(c) 2026 Markus Debus - GPL-3.0-or-later with attribution - <a href="https://github.com/fixsomebits/NoBitsLeft">github.com/fixsomebits/NoBitsLeft</a> - info@fixsomebits.net</p>

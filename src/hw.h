@@ -95,7 +95,7 @@ std::string windows_location_problem();
 // "Are you still the drive I was talking to?" (serial numbers, size, model). Asked again after
 // the confirmation, because humans take coffee breaks and USB plugs come loose
 bool same_drive(const Drive & a, const Drive & b);
-// same_drive, and for drives without any serial number also the same partition table
+// same_drive, and also the same partition table
 // (disk signature / GPT disk GUID); used after the confirmation
 bool same_drive_confirmed(const Drive & a, const Drive & b);
 // Drive with this number, read again (including volumes)

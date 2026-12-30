@@ -67,7 +67,9 @@ serial number.
 (each in its own thread, with one status block for all). All drives are
 checked, confirmed and locked first; if one of them is refused there, none is
 erased. Errors that only show up later (e.g. a drive that cannot be read) do
-not stop the other drives.
+not stop the other drives. With `--json`, a volume in use is only found when the drive gets
+its turn: then only this drive is refused.
+On Windows, do not close the console window while a drive is being erased, that ends the program.
 `erase` shows the drive with its volumes and the planned methods and asks for
 the serial number as confirmation (`--confirm SERIAL` for scripts). A drive
 without a serial number is confirmed by typing its disk number or device name; it cannot be
@@ -193,7 +195,10 @@ Intel VMD: NVMe Sanitize and Format, ATA Sanitize and Secure Erase. Drives
 hidden by older Intel RST chipsets are reported by `list`; they need the
 storage mode AHCI.
 
-Mounted volumes are unmounted after the confirmation, and the drive is
+A drive that belongs to an LVM volume group or RAID array but is not in use at the moment (e.g. added
+as a reserve) is not refused. Remove it from the group first, otherwise the group is incomplete.
+
+Mounted volumes are unmounted after the confirmation (also if the erase is cancelled after that, they stay unmounted), and the drive is
 reserved while it is erased. Refused, with the reason shown: the drive of the
 running system or of the live medium, drives used as swap or by LVM, RAID,
 encryption, loop devices or btrfs with several drives, volumes in use, drives

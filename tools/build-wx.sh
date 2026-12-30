@@ -21,8 +21,8 @@ build() {   # name, configure options
   mkdir -p "b-$n"
   # shellcheck disable=SC2086
   (cd "b-$n" && "../wxWidgets-$V/configure" $OPTS "$@" --prefix="$W/$n" CXXFLAGS=-O2 > configure.log 2>&1 \
-    && make -j"$(nproc)" > make.log 2>&1 && make install > install.log 2>&1) || { tail -30 "b-$n"/*.log; exit 1; }
+    && make -j"$(nproc)" > make.log 2>&1 && make install > install.log 2>&1) || { tail -n 30 "b-$n"/*.log; exit 1; }
   rm -rf "b-$n"
 }
 [ "$1" = lin ] || build win --host=x86_64-w64-mingw32 --build=x86_64-linux-gnu --with-msw ${WXCXX:+CXX=$WXCXX} ${WXCC:+CC=$WXCC}
-[ "$1" = win ] || build lin --with-gtk=3
+[ "$1" = win ] || build lin --with-gtk=3 CXX=g++ CC=gcc   # not the exported CXX: that one is for Windows

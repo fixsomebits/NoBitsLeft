@@ -11,7 +11,9 @@ rm -rf out/pkg "out/$N.zip" "out/$N-linux-x64.tar.gz"
 for os in win linux; do
   d=out/pkg/$os/$N
   mkdir -p "$d"
-  cp LICENSE NOTICE README.md docs/Manual.html docs/third-party-licenses.txt "$d/"
+  cp LICENSE NOTICE docs/Manual.html docs/third-party-licenses.txt "$d/"
+  # The pictures stay on GitHub
+  sed 's#](docs/images/#](https://raw.githubusercontent.com/fixsomebits/NoBitsLeft/main/docs/images/#' README.md > "$d/README.md"
 done
 cp out/x64/NoBitsLeft.exe out/x64/NoBitsLeftGUI.exe "out/pkg/win/$N/"
 cp out/linux-x64/NoBitsLeft out/linux-x64/NoBitsLeftGUI "out/pkg/linux/$N/"

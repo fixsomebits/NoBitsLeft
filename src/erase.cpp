@@ -366,6 +366,7 @@ static bool wait_nvme_sanitize(Ctx & c)
                           "Sanitize-Status nicht lesbar - Abschluss vom Laufwerk nicht bestätigt"));
       return true;
     }
+    bad = 0;                           // only counts failures in a row
     unsigned sprog = le16(log), sstat = le16(log + 2) & 7;
     if (sstat != 2) {
       if (shown) status_end();
@@ -421,7 +422,7 @@ static bool m_nvme_format(Ctx & c, bool crypto)
   if (le32(idc + 516) > 1 && (!c.d.nvme.nsid || !c.d.nvme.single_ns)) { c.a.message = L("several namespaces - no command sent", "mehrere Namensbereiche - kein Befehl gesendet"); return false; }
   uint8_t fna = idc[524], flbas = idn[26], dps = idn[29];
   uint32_t cdw10 = (flbas & 0x0f) | (flbas & 0x10) | ((uint32_t)(dps & 7) << 5) | ((uint32_t)((dps >> 3) & 1) << 8) |
-                   ((uint32_t)(crypto ? 2 : 1) << 9);
+                   ((uint32_t)(crypto ? 2 : 1) << 9) | ((uint32_t)((flbas >> 5) & 3) << 12);   // 12-13: formats 16 and up
   uint32_t nsid = (fna & 1) ? 0xffffffff : own;
   c.a.log.push_back(fmt("Format NVM NSID=0x%08x CDW10=0x%08x", (unsigned)nsid, (unsigned)cdw10));
   NvmeResult r = with_ticker(L("drive is erasing", "Laufwerk löscht"), [&] { return nvme_admin(c.d, 0x80, nsid, cdw10, 3600); });
@@ -528,14 +529,48 @@ static bool m_ata_secure_erase(Ctx & c, bool enhanced)
   out("  %s \"%s\"\n", L("temporary user password (to unlock the drive if it stays locked):",
                          "vorübergehendes Benutzerpasswort (zum Entsperren, falls das Laufwerk gesperrt bleibt):"), pw.c_str());
   unsigned minutes = enhanced ? a.erase_enh_min : a.erase_min;
-  if (!minutes) minutes = (unsigned)std::min<uint64_t>(12 * 60, c.d.size / 50000000ull / 60 + 1);   // unknown: estimate 50 MB/s
-  unsigned timeout = std::min(24u * 60, std::max(30u, minutes * 2 + 15)) * 60;
+  if (!minutes) minutes = (unsigned)std::min<uint64_t>(10 * 24 * 60, c.d.size / 50000000ull / 60 + 1);   // unknown: estimate 50 MB/s
+  // Twice the time the drive asks for, but not more than a day, unless the drive itself wants more: a big
+  // hard disk needs more than 24 hours, and a timeout in the middle of it leaves a locked drive.
+  // 20 days, because Linux counts the milliseconds in an int
+  const unsigned timeout = std::min(20u * 24 * 60, std::max({ 30u, std::min(24u * 60, minutes * 2 + 15), minutes + minutes / 4 + 60 })) * 60;
 
   uint8_t pwb[512] = {};
   memcpy(pwb + 2, pw.data(), std::min<size_t>(32, pw.size()));   // word 0 = 0: user password, level high
   AtaResult r1 = ata_cmd(c.d, 0xF1, 0, 1, 0, false, 2, pwb, 512, 10, c.sat);
   c.a.log.push_back("SECURITY SET PASSWORD: " + ata_res_str(r1));
-  if (!r1.sent || (r1.status & 1)) { c.a.message = "SECURITY SET PASSWORD: " + ata_res_str(r1); return false; }
+  // The password must be gone at the end; otherwise unlock and remove it. If the state cannot
+  // be read, assume the worst: a drive locked with a forgotten password is a paperweight.
+  // Returns false if it may still be there
+  auto remove_password = [&](bool known, AtaInfo b) {
+    if (!known || b.sec_locked) {
+      AtaResult u = ata_cmd(c.d, 0xF2, 0, 1, 0, false, 2, pwb, 512, 10, c.sat);
+      c.a.log.push_back("SECURITY UNLOCK: " + ata_res_str(u));
+    }
+    AtaResult r4 = ata_cmd(c.d, 0xF6, 0, 1, 0, false, 2, pwb, 512, 10, c.sat);
+    c.a.log.push_back("SECURITY DISABLE PASSWORD: " + ata_res_str(r4));
+    uint16_t w2[256];
+    known = ata_identify(c.d, w2, c.sat);
+    if (known) parse_ata_identify(w2, b);
+    if (known && !b.sec_enabled && !b.sec_locked) return true;
+    if (!known) { c.a.stop = true; c.a.status_unknown = true; }   // drive does not answer: may still be erasing
+    c.a.password_left = true;
+    out("  %s \"%s\"\n", known ? L("WARNING: the drive still has a password set:", "WARNUNG: Auf dem Laufwerk ist weiterhin ein Passwort gesetzt:")
+                                : L("WARNING: security state unknown, a password may still be set:", "WARNUNG: Sicherheitszustand unbekannt, evtl. ist noch ein Passwort gesetzt:"),
+        pw.c_str());
+    return false;
+  };
+  if (!r1.sent || (r1.status & 1)) {
+    c.a.message = "SECURITY SET PASSWORD: " + ata_res_str(r1);
+    // "Failed" may also mean that only the answer got lost (timeout, USB bridge). Then the password is set, and
+    // nobody would notice before the next power cycle
+    uint16_t wp[256];
+    AtaInfo now;
+    const bool known = ata_identify(c.d, wp, c.sat);
+    if (known) parse_ata_identify(wp, now);
+    if (!known || now.sec_enabled || now.sec_locked) remove_password(known, now);
+    return false;
+  }
   uint8_t eu[512] = {};
   eu[0] = enhanced ? 0x02 : 0x00;
   memcpy(eu + 2, pw.data(), std::min<size_t>(32, pw.size()));
@@ -561,11 +596,9 @@ static bool m_ata_secure_erase(Ctx & c, bool enhanced)
     sleep_ms(1000);
   }
   c.a.message = "SECURITY ERASE UNIT: " + ata_res_str(r3);
-  // Afterwards the password must be gone; otherwise unlock and remove it. If the state cannot
-  // be read, assume the worst: a drive locked with a forgotten password is a paperweight.
   uint16_t w2[256];
   AtaInfo b;
-  bool known = ata_identify(c.d, w2, c.sat);
+  const bool known = ata_identify(c.d, w2, c.sat);
   if (known) parse_ata_identify(w2, b);
   if (!ok || !known || b.sec_enabled || b.sec_locked) {
     // A completed erase removes the password itself; if it is still set, the erase did not finish
@@ -573,22 +606,7 @@ static bool m_ata_secure_erase(Ctx & c, bool enhanced)
       ok = false;
       c.a.message += L(" - password still set afterwards, erase not completed", " - Passwort danach noch gesetzt, Löschen nicht abgeschlossen");
     }
-    if (!known || b.sec_locked) {
-      AtaResult u = ata_cmd(c.d, 0xF2, 0, 1, 0, false, 2, pwb, 512, 10, c.sat);
-      c.a.log.push_back("SECURITY UNLOCK: " + ata_res_str(u));
-    }
-    AtaResult r4 = ata_cmd(c.d, 0xF6, 0, 1, 0, false, 2, pwb, 512, 10, c.sat);
-    c.a.log.push_back("SECURITY DISABLE PASSWORD: " + ata_res_str(r4));
-    known = ata_identify(c.d, w2, c.sat);
-    if (known) parse_ata_identify(w2, b);
-    if (!known || b.sec_enabled || b.sec_locked) {
-      if (!known) { c.a.stop = true; c.a.status_unknown = true; }   // drive does not answer: may still be erasing
-      c.a.password_left = true;
-      out("  %s \"%s\"\n", known ? L("WARNING: the drive still has a password set:", "WARNUNG: Auf dem Laufwerk ist weiterhin ein Passwort gesetzt:")
-                                  : L("WARNING: security state unknown, a password may still be set:", "WARNUNG: Sicherheitszustand unbekannt, evtl. ist noch ein Passwort gesetzt:"),
-          pw.c_str());
-      return false;
-    }
+    if (!remove_password(known, b)) return false;
   }
   return ok;
 }
@@ -1037,11 +1055,11 @@ bool erase_drive(const Drive & d, const EraseOptions & o, EraseResult & r, Volum
                                  "Auf dem Laufwerk ist evtl. noch das ATA-Passwort \"%s\" gesetzt; damit entsperren."), a.password.c_str()), { a.password }));
     if (m == Method::Overwrite && !a.command_ok && progress_cancelled()) out("  %s (%s)\n", a.message.c_str(), duration_str(a.seconds).c_str());
     else out("  %s: %s (%s)\n", a.command_ok ? L("done", "ausgeführt") : a.stop ? L("stopped", "angehalten") : L("not possible", "nicht möglich"), a.message.c_str(), duration_str(a.seconds).c_str());
-    if (a.stop) {
+    auto stop_busy = [&] {
       r.warnings.push_back(Msg("stopped_busy", L("Stopped after this method, because the drive may still be busy with it; check the drive later (NoBitsLeft check) or erase it again after a power cycle.",
                              "Nach diesem Verfahren abgebrochen, weil das Laufwerk evtl. noch damit beschäftigt ist; das Laufwerk später prüfen (NoBitsLeft check) oder nach dem Aus- und Einschalten erneut löschen.")));
-      break;
-    }
+    };
+    if (a.stop) { stop_busy(); break; }
     if (!a.command_ok && progress_cancelled()) {
       r.cancelled = true;
       if (a.passes_done)
@@ -1053,7 +1071,12 @@ bool erase_drive(const Drive & d, const EraseOptions & o, EraseResult & r, Volum
       refresh_drive(d.num);
       break;
     }
-    if (!a.command_ok) continue;
+    if (!a.command_ok) {
+      if (m == Method::Overwrite && a.written && !a.passes_done)
+        r.warnings.push_back(Msg("incomplete_overwrite", L("Overwriting stopped because of an error: part of the drive is overwritten, the rest still holds the old data.",
+                                                            "Das Überschreiben ist an einem Fehler gescheitert: Ein Teil des Laufwerks ist überschrieben, der Rest enthält noch die alten Daten.")));
+      continue;
+    }
     if (r.already_empty) { r.used = (int)r.attempts.size() - 1; break; }      // nothing has changed, and all of it has just been read
     sleep_ms(2000);
     refresh_drive(d.num);
@@ -1102,12 +1125,14 @@ bool erase_drive(const Drive & d, const EraseOptions & o, EraseResult & r, Volum
       r.used = (int)r.attempts.size() - 1;
       break;
     }
-    if (!a.cmp.unchanged_data && !a.cmp.new_data && !a.cmp.unverifiable && !(m == Method::Overwrite && a.cmp.changed_after) && a.cmp.unreadable_after)
+    if (!r.have_after || (!a.cmp.unchanged_data && !a.cmp.new_data && !a.cmp.unverifiable && !(m == Method::Overwrite && a.cmp.changed_after) && a.cmp.unreadable_after))
       r.warnings.push_back(Msg("unreadable_after", fmt(L("%s reported success, but some places could not be read afterwards. It is not proven that they are erased.",
                                                          "%s meldete Erfolg, danach waren aber einige Stellen nicht lesbar. Es ist nicht nachgewiesen, dass sie gelöscht sind."),
                                                        method_text(m).c_str()), { method_id(m) }));
     else r.warnings.push_back(Msg("not_erased", fmt(L("%s reported success, but data was found afterwards.", "%s meldete Erfolg, danach wurden aber Daten gefunden."),
                              method_text(m).c_str()), { method_id(m) }));
+    // Nobody has seen the end of the erase, and nothing can be read: it is probably still at it. Leave it alone
+    if (a.status_unknown && (!r.have_after || r.after.n_unreadable == r.after.cls.size())) { a.stop = true; stop_busy(); break; }
     out("  %s\n", L("NOT ERASED - trying the next method", "NICHT GELÖSCHT - nächstes Verfahren"));
   }
 

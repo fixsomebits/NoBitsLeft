@@ -131,7 +131,7 @@ struct ProgressInfo {
   double mbs = 0, speed = 0;             // MB/s: average since the start, and right now
   double since = 0, elapsed = 0;         // start of the phase; elapsed is worked out by progress_get()
   double remaining = -1;
-  bool cancellable = false;              // only while we do the work; a drive that erases itself does not take calls
+  bool cancellable = true;               // at the start nothing has happened yet. Later only while we do the work; a drive that erases itself does not take calls
   bool cancel = false;
 };
 void progress_slot(ProgressInfo * slot);

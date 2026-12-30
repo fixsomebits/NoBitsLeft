@@ -9,7 +9,7 @@
 #include <vector>
 #include <strings.h>
 
-#define NBL_VERSION "1.8.7"
+#define NBL_VERSION "1.8.8"
 #define NBL_URL "https://github.com/fixsomebits/NoBitsLeft"
 
 namespace nbl {

@@ -541,9 +541,14 @@ static void read_layout(Drive & d)
   }
   close(f);
   // An exclusive open fails if anything uses the drive or one of its partitions
-  f = open_dev(d, O_RDONLY | O_EXCL);
-  if (f >= 0) close(f);
-  else if (errno == EBUSY) d.busy = true;
+  // Another NoBitsLeft that asks the same question at the same moment also counts, so ask again
+  for (int i = 0; i < 3; i++) {
+    f = open_dev(d, O_RDONLY | O_EXCL);
+    if (f >= 0) close(f);
+    d.busy = f < 0 && errno == EBUSY;
+    if (!d.busy) break;
+    sleep_ms(50 + 30 * i);
+  }
 }
 
 static bool read_drive(const std::string & n, Drive & d)

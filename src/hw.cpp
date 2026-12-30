@@ -48,10 +48,8 @@ bool same_drive(const Drive & a, const Drive & b)
 
 bool same_drive_confirmed(const Drive & a, const Drive & b)
 {
-  if (!same_drive(a, b)) return false;
-  if (norm(a.devserial).empty() && norm(b.devserial).empty() && norm(a.winserial).empty() && norm(b.winserial).empty())
-    return a.layout_id == b.layout_id;
-  return true;
+  // The partition table as well: cheap USB adapters all have the same serial number (fingerprint() does the same)
+  return same_drive(a, b) && a.layout_id == b.layout_id;
 }
 
 Msg shared_volume(const std::vector<Drive> & drives)
