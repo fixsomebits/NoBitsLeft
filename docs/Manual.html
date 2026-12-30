@@ -245,7 +245,7 @@ nav ul{columns:2;padding-left:1.2rem}@media(max-width:600px){nav ul{columns:1}}@
 <li>All values and self-tests: use <a href="https://github.com/fixsomebits/DriveToolbox">DriveToolbox</a>.</li>
 </ul>
 <h3 id="database">The drive database</h3>
-<p>What many values of SATA drives mean depends on the model. The project <a href="https://www.smartmontools.org">smartmontools</a> has been collecting this for many years, and its database is part of NoBitsLeft, so everything works without the Internet. For drives that are newer than your NoBitsLeft, a newer database can help: menu <em>Drives - Update the drive database</em>, or <code>NoBitsLeft update-database</code>.</p>
+<p>What many values of SATA drives mean depends on the model. The project <a href="https://www.smartmontools.org">smartmontools</a> has been collecting this for many years, and its database is part of NoBitsLeft, so everything works without the Internet. For drives that are newer than your NoBitsLeft, a newer database can help: menu <em>Drives - Update the drive database</em>, or <code>NoBitsLeft update-database</code>. After an update all drives are read again, and the window says which ones it recognises now. A drive that is being worked on follows when it is done.</p>
 <p>With <em>Options - Update the drive database automatically</em>, NoBitsLeft asks at most once a week after the start. This is off by default, and then NoBitsLeft never connects to the Internet by itself. The file comes from the smartmontools project on GitHub, is only accepted with a valid signature of the project, and nothing about you or your drives is sent. On Linux the program <code>curl</code> is needed.</p>
 
 <h2 id="examples">Examples, step by step</h2>

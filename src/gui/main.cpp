@@ -250,6 +250,7 @@ struct Row {
   wxString serial() const { return str(d, "serial"); }
   // What the drive says about itself, and what NoBitsLeft makes of it. Only a hint
   std::string health() const { const std::string l = d.contains("health") ? S(str(d["health"], "level")) : ""; return has_text("health." + l) ? l : "unknown"; }
+  bool in_database() const { return d.contains("health") && !str(d["health"], "family").empty(); }
   wxString health_text() const { return tr_args("health." + health(), {}); }
   int health_rank() const { const std::string h = health(); return h == "bad" ? 0 : h == "caution" ? 1 : h == "unknown" ? 2 : 3; }
   wxString health_reasons(const wxString & bullet) const
@@ -2555,11 +2556,30 @@ private:
       if (x == "updated" || x == "current") { wxConfigBase::Get()->Write("DatabaseDate", wxDateTime::Now().FormatISODate()); flush_settings(); }
       SetStatusText("");
       update_state();
-      if (x == "updated") refresh();     // the same numbers may mean something else now
-      if (how != 1) return;              // nobody has asked, so nobody wants to hear that there is no Internet
       const wxString t = tr_args("db." + x, { str(j, "version"), str(j, x == "updated" ? "before" : "detail") });
+      if (x == "updated") {
+        // All drives are read again: those that nobody knew may be known now, and for the others the same numbers
+        // may mean something else. Drives that are busy get their turn when they are done
+        if (how == 1) {
+          std::map<wxString, std::pair<bool, bool>> before;
+          for (const auto & y : rows_) before[y->model() + "|" + y->serial() + "|" + y->id] = { y->in_database(), y->health() != "unknown" };
+          after_list_ = [this, t, before, first = std::move(after_list_)] {
+            if (first) first();
+            wxString now;
+            for (const auto & y : rows_) {
+              const auto o = before.find(y->model() + "|" + y->serial() + "|" + y->id);
+              if (o == before.end()) continue;
+              if ((!o->second.first && y->in_database()) || (!o->second.second && y->health() != "unknown")) now += "\n" + y->model() + " (" + str(y->d, "label") + ")";
+            }
+            tell(this, t + "\n\n" + (now.empty() ? tr("db.rechecked") : tr("db.recognised") + now));
+          };
+        }
+        if (reading_) outdated_ = true; else refresh();
+        return;
+      }
+      if (how != 1) return;              // nobody has asked, so nobody wants to hear that there is no Internet
       if (modal_open()) SetStatusText(t.BeforeFirst('\n'));
-      else tell(this, t, x == "updated" || x == "current" ? wxICON_INFORMATION : wxICON_WARNING);
+      else tell(this, t, x == "current" ? wxICON_INFORMATION : wxICON_WARNING);
     } else if (e == "idle") {
       finished();
     } else if (e == "unfreeze") {

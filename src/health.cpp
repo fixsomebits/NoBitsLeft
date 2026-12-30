@@ -328,7 +328,7 @@ static Health ask_usb_nvme(const Drive & d, const std::string & chip, bool & fit
   // or leave the bus. One failure is enough
   static std::mutex mx;
   static std::map<std::string, bool> sulking;      // was there at least an NVMe drive?
-  const std::string who = fmt("%d %04x:%04x ", d.num, d.usb_vendor, d.usb_product) + d.winserial;
+  const std::string who = fmt("%d %04x:%04x ", d.num, d.usb_vendor, d.usb_product) + chip + " " + d.winserial;      // an update of the database may know a better one
   { std::lock_guard<std::mutex> g(mx); const auto x = sulking.find(who); if (x != sulking.end()) { fits = x->second; return unknown(not_readable()); } }
   uint8_t id[4096] = {}, g[512] = {};
   auto ask = [&](uint8_t opcode, uint32_t nsid, uint32_t cdw10, uint8_t * p) {
