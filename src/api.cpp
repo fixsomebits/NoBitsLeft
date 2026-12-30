@@ -443,6 +443,13 @@ private:
       json x = { { "method", method_id(a.method) }, { "accepted", a.command_ok }, { "message", a.message }, { "seconds", a.seconds }, { "verified", a.verified } };
       if (a.verified) { x["blocks"] = a.cmp.subblocks; x["data_before"] = a.cmp.data_before; x["empty_after"] = a.cmp.empty_after; x["changed"] = a.cmp.changed_after; x["unchanged"] = a.cmp.unchanged_data; }
       if (a.method == Method::Overwrite) { x["skipped"] = a.skipped; x["written"] = a.written; x["passes_done"] = a.passes_done; }
+      if (!a.bad.empty()) {
+        x["bad_count"] = a.bad.size();
+        x["bytes_bad"] = range_bytes(a.bad);
+        json l = json::array();
+        for (size_t i = 0; i < a.bad.size() && i < 100; i++) l.push_back({ { "offset", a.bad[i].off }, { "length", a.bad[i].len } });
+        x["bad"] = l;
+      }
       if (a.password_left) { left = true; j["password"] = a.password; }
       as.push_back(x);
     }

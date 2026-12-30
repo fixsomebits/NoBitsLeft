@@ -1068,9 +1068,10 @@ bool DiskDev::write(uint64_t off, const uint8_t * buf, unsigned n)
 bool DiskDev::flush() { return FlushFileBuffers(h); }
 
 bool os_write_pass(const Drive & d, uint64_t from, const Pass & what, uint64_t seed, const std::function<bool(uint64_t)> & progress,
-                   uint64_t & done, std::string & err)
+                   uint64_t & done, std::string & err, std::vector<BadRange> & bad)
 {
   done = 0;
+  bad.clear();
   HANDLE h = open_disk(d.num, true, true);
   if (h == INVALID_HANDLE_VALUE) { err = err_str(GetLastError()); return false; }
   const unsigned CH = 8 << 20, QD = 4;
@@ -1093,6 +1094,33 @@ bool os_write_pass(const Drive & d, uint64_t from, const Pass & what, uint64_t s
   uint64_t next = from;
   double last = 0;
   bool ok = true;
+  std::string first;                     // error
+  auto remember = [&](uint64_t pos, DWORD e) {
+    if (first.empty()) first = fmt(L("write error in the block at %s: %s", "Schreibfehler im Block bei %s: %s"), size_str(pos).c_str(), err_str(e).c_str());
+  };
+  HANDLE again = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  WriteRepair repair(d.size - d.size % d.sector, d.sector, [&](uint64_t pos, const uint8_t * p, unsigned n) {
+    OVERLAPPED o{};
+    o.Offset = (DWORD)pos;
+    o.OffsetHigh = (DWORD)(pos >> 32);
+    o.hEvent = again;
+    DWORD got = 0;
+    ResetEvent(again);
+    return again && (WriteFile(h, p, n, nullptr, &o) || GetLastError() == ERROR_IO_PENDING) && GetOverlappedResult(h, &o, &got, TRUE) && got == n;
+  }, [&] {
+    const double t = now_s();
+    if (ok && t - last >= 1) {
+      last = t;
+      if (!progress(done)) { ok = false; err = L("cancelled", "abgebrochen"); }
+    }
+    return ok;
+  });
+  // The block of slot i failed. Its buffer still holds the data
+  auto trouble = [&](unsigned i, uint64_t pos, unsigned n) {
+    if (!ok) return;
+    done += repair.block(pos, what.random ? buf + (size_t)CH * i : buf, n);
+    if (repair.gave_up() && ok) { ok = false; err = first; }
+  };
   for (;;) {
     for (unsigned i = 0; ok && i < QD; i++) {
       if (busy[i] || next >= d.size) continue;
@@ -1105,9 +1133,10 @@ bool os_write_pass(const Drive & d, uint64_t from, const Pass & what, uint64_t s
       uint8_t * b = what.random ? buf + (size_t)CH * i : buf;
       if (what.random) fill_pass(what, seed, next, b, n);
       if (!WriteFile(h, b, n, nullptr, &ov[i]) && GetLastError() != ERROR_IO_PENDING) {
-        err = fmt(L("write error at %s: %s", "Schreibfehler bei %s: %s"), size_str(next).c_str(), err_str(GetLastError()).c_str());
-        ok = false;
-        break;
+        remember(next, GetLastError());
+        trouble(i, next, n);
+        next += n;
+        continue;
       }
       busy[i] = true;
       len[i] = n;
@@ -1119,16 +1148,13 @@ bool os_write_pass(const Drive & d, uint64_t from, const Pass & what, uint64_t s
       any = true;
       DWORD got = 0;
       BOOL gr = GetOverlappedResult(h, &ov[i], &got, TRUE);
-      if (!gr || got != len[i]) {
-        if (err.empty())
-          err = fmt(L("write error at %s: %s", "Schreibfehler bei %s: %s"),
-                    size_str(((uint64_t)ov[i].OffsetHigh << 32) | ov[i].Offset).c_str(),
-                    gr ? fmt(L("only %lu of %u bytes written", "nur %lu von %u Bytes geschrieben"), (unsigned long)got, len[i]).c_str()
-                       : err_str(GetLastError()).c_str());
-        ok = false;
-      }
       busy[i] = false;
-      done += got;
+      if (gr && got == len[i]) { repair.good(); done += got; }
+      else {
+        const uint64_t pos = ((uint64_t)ov[i].OffsetHigh << 32) | ov[i].Offset;
+        remember(pos, gr ? ERROR_WRITE_FAULT : GetLastError());
+        trouble(i, pos, len[i]);
+      }
       break;
     }
     double t = now_s();
@@ -1139,9 +1165,12 @@ bool os_write_pass(const Drive & d, uint64_t from, const Pass & what, uint64_t s
     if (!any && (next >= d.size || !ok)) break;
   }
   for (unsigned i = 0; i < QD; i++) CloseHandle(ov[i].hEvent);
+  if (again) CloseHandle(again);
   VirtualFree(buf, 0, MEM_RELEASE);
   FlushFileBuffers(h);
   CloseHandle(h);
+  bad = repair.bad();
+  if (ok) err = first;
   return ok;
 }
 

@@ -129,7 +129,7 @@ bool write_report(const std::string & path, const EraseResult & r, const EraseOp
       const bool given_up = r.cancelled && !a.command_ok && a.method == Method::Overwrite && &a == &r.attempts.back();      // the message says it all
       std::string v = (given_up ? std::string() : std::string(a.command_ok ? L("executed", "ausgeführt") : a.stop ? L("stopped", "angehalten") : L("not possible", "nicht möglich")) + " - ") + a.message +
                       " (" + duration_str(a.seconds) + ")";
-      if (a.verified) v += std::string("; ") + (a.cmp.erased ? L("verification: erased", "Prüfung: gelöscht") : L("verification: DATA REMAINS", "Prüfung: DATEN VORHANDEN"));
+      if (a.verified) v += std::string("; ") + (a.rest_empty ? L("verification: the rest is erased", "Prüfung: Der Rest ist gelöscht") : a.cmp.erased ? L("verification: erased", "Prüfung: gelöscht") : L("verification: DATA REMAINS", "Prüfung: DATEN VORHANDEN"));
       std::string cell = esc(v);
       for (const auto & l : a.log) cell += "<br><small>" + esc(l) + "</small>";
       if (!a.password.empty())

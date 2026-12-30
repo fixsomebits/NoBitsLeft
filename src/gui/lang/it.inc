@@ -170,6 +170,7 @@ msg.drive_changed=L'unità è stata rimossa o sostituita durante la cancellazion
 msg.cancelled=Annullato prima di cancellare qualcosa.
 msg.cancelled_overwrite=Annullato durante la sovrascrittura: una parte dell'unità contiene ancora i vecchi dati.
 msg.incomplete_overwrite=La sovrascrittura si è interrotta per un errore: una parte dell'unità contiene ancora i vecchi dati.
+msg.bad_sectors={1} punto/i dell'unità ({2}) non sono stati sovrascritti a causa di errori di scrittura e potrebbero contenere ancora vecchi dati. Il resto è stato sovrascritto. Se i dati erano riservati, distruggere l'unità.
 msg.cancelled_verify=La verifica è stata annullata: non è dimostrato che i dati siano spariti.
 msg.no_data_before=L'unità era già vuota, quindi la verifica non può dimostrare che siano stati rimossi dati.
 msg.password_left=La password ATA "{1}" potrebbe essere ancora impostata sull'unità.

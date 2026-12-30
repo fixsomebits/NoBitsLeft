@@ -8,6 +8,7 @@
 // nvme_identify, nvme_sanitize_log, nvme_admin, reinit_media, volumes, DiskDev; and
 // err_str in common.h.
 #pragma once
+#include "repair.h"
 #include "hw.h"
 #include <functional>
 
@@ -59,8 +60,10 @@ AtaResult os_ata_cmd(const Drive & d, uint8_t cmd, uint16_t feature, uint16_t co
                      int dir, uint8_t * data, unsigned size, unsigned timeout_s);
 
 // One pass over the drive from an offset (a multiple of 4 MiB) to its end, unbuffered; calls
-// progress(bytes) about once a second. progress returns false: stop (done then says how far we got)
+// progress(bytes) about once a second. progress returns false: stop (done then says how far we got).
+// Places that cannot be written are left out and end up in bad; if nothing can be written any more, the
+// pass fails. err: the reason; with true and bad places: the first error
 bool os_write_pass(const Drive & d, uint64_t from, const Pass & what, uint64_t seed, const std::function<bool(uint64_t)> & progress,
-                   uint64_t & done, std::string & err);
+                   uint64_t & done, std::string & err, std::vector<BadRange> & bad);
 
 } // namespace nbl

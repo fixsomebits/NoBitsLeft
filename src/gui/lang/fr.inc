@@ -170,6 +170,7 @@ msg.drive_changed=Le disque a été retiré ou remplacé pendant l'effacement.
 msg.cancelled=Annulé avant tout effacement.
 msg.cancelled_overwrite=Annulé pendant l'écrasement : une partie du disque contient encore les anciennes données.
 msg.incomplete_overwrite=L'écrasement s'est arrêté à cause d'une erreur : une partie du disque contient encore les anciennes données.
+msg.bad_sectors={1} emplacement(s) du disque ({2}) n'ont pas pu être écrasés à cause d'erreurs d'écriture et contiennent peut-être encore d'anciennes données. Le reste a été écrasé. Si les données étaient confidentielles, détruisez le disque.
 msg.cancelled_verify=La vérification a été annulée : il n'est pas prouvé que les données ont disparu.
 msg.no_data_before=Le disque était déjà vide ; la vérification ne peut donc pas montrer que des données ont été supprimées.
 msg.password_left=Le mot de passe ATA "{1}" est peut-être encore actif sur le disque.

@@ -170,6 +170,7 @@ msg.drive_changed=Enheten togs bort eller byttes under raderingen.
 msg.cancelled=Avbrutet innan något raderades.
 msg.cancelled_overwrite=Avbrutet under överskrivningen: en del av enheten innehåller fortfarande gamla data.
 msg.incomplete_overwrite=Överskrivningen avbröts på grund av ett fel: en del av enheten innehåller fortfarande gamla data.
+msg.bad_sectors={1} ställe(n) på enheten ({2}) kunde inte skrivas över på grund av skrivfel och kan fortfarande innehålla gamla data. Resten har skrivits över. Förstör enheten om uppgifterna var konfidentiella.
 msg.cancelled_verify=Kontrollen avbröts: det är inte bevisat att alla data är borta.
 msg.no_data_before=Enheten var redan tom, så kontrollen kan inte visa att data har tagits bort.
 msg.password_left=ATA-lösenordet "{1}" kan fortfarande vara satt på enheten.

@@ -913,10 +913,25 @@ void unlock_volumes(VolumeLocks & l)
   l.h.clear();
 }
 
+#ifdef NBL_LOOP_TEST
+// Test program only: NBL_BROKEN="offset:length,..." cannot be written
+static bool broken_for_test(uint64_t pos, uint64_t n)
+{
+  static const std::vector<BadRange> v = [] {
+    std::vector<BadRange> r;
+    const char * s = getenv("NBL_BROKEN");
+    for (const auto & x : split(s ? s : "", ',')) r.push_back({ strtoull(x.c_str(), nullptr, 10), strtoull(x.c_str() + x.find(':') + 1, nullptr, 10) });
+    return join_ranges(r);
+  }();
+  return in_ranges(v, pos, n);
+}
+#endif
+
 bool os_write_pass(const Drive & d, uint64_t from, const Pass & what, uint64_t seed, const std::function<bool(uint64_t)> & progress,
-                   uint64_t & done, std::string & err)
+                   uint64_t & done, std::string & err, std::vector<BadRange> & bad)
 {
   done = 0;
+  bad.clear();
   const unsigned CH = 8u << 20, QD = 4;
   int f = open_dev(d, O_RDWR | O_DIRECT);
   if (f < 0) { err = err_str(errno); return false; }
@@ -936,19 +951,41 @@ bool os_write_pass(const Drive & d, uint64_t from, const Pass & what, uint64_t s
     if (err.empty()) err = fmt(L("write error at %s: %s", "Schreibfehler bei %s: %s"), size_str(pos).c_str(), text.c_str());
     stop = true;
   };
+  std::string first;                     // error
+  auto write_one = [&](uint64_t pos, const uint8_t * q, unsigned n) {
+    int e = 0;
+    while (n) {
+#ifdef NBL_LOOP_TEST
+      const ssize_t w = broken_for_test(pos, n) ? (errno = EIO, -1) : pwrite(f, q, n, (off_t)pos);
+#else
+      const ssize_t w = pwrite(f, q, n, (off_t)pos);
+#endif
+      if (w < 0 && errno == EINTR) continue;
+      if (w <= 0 || w % d.sector) { e = w < 0 ? errno : EIO; break; }
+      pos += (uint64_t)w; q += w; n -= (unsigned)w;
+    }
+    if (!n) return true;
+    std::lock_guard<std::mutex> g(mx);
+    if (first.empty()) first = fmt(L("write error in the block at %s: %s", "Schreibfehler im Block bei %s: %s"), size_str(pos).c_str(), err_str(e).c_str());
+    return false;
+  };
+  WriteRepair repair(end, d.sector, write_one, [&] { return !stop; });
+  std::mutex trouble;                    // one patient at a time
   auto work = [&] {
     uint8_t * b = (uint8_t *)buf + (what.random ? (size_t)CH * who++ : 0);
     while (!stop) {
       uint64_t pos = next.fetch_add(CH);
       if (pos >= end) break;
-      uint64_t left = std::min<uint64_t>(CH, end - pos);
-      const uint8_t * q = b;
-      if (what.random) fill_pass(what, seed, pos, b, left);
-      while (left && !stop) {
-        ssize_t w = pwrite(f, q, left, (off_t)pos);
-        if (w < 0 && errno == EINTR) continue;
-        if (w <= 0 || w % d.sector) { fail(pos, w < 0 ? err_str(errno) : fmt(L("only %zd bytes written", "nur %zd Bytes geschrieben"), w)); break; }
-        pos += (uint64_t)w; q += w; left -= (uint64_t)w; written += (uint64_t)w;
+      const unsigned n = (unsigned)std::min<uint64_t>(CH, end - pos);
+      if (what.random) fill_pass(what, seed, pos, b, n);
+      if (write_one(pos, b, n)) { repair.good(); written += n; continue; }
+      std::lock_guard<std::mutex> one(trouble);
+      if (stop) break;
+      written += repair.block(pos, b, n);
+      if (repair.gave_up()) {
+        std::lock_guard<std::mutex> g(mx);
+        if (err.empty()) err = first;
+        stop = true;
       }
     }
     running--;
@@ -971,7 +1008,10 @@ bool os_write_pass(const Drive & d, uint64_t from, const Pass & what, uint64_t s
   munmap(buf, BS);
   close(f);
   done = written;
-  return err.empty();
+  bad = repair.bad();
+  const bool ok = err.empty();
+  if (ok) err = first;
+  return ok;
 }
 
 // ---------------------------------------------------------------------------

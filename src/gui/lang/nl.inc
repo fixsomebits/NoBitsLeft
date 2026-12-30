@@ -170,6 +170,7 @@ msg.drive_changed=De schijf is tijdens het wissen verwijderd of verwisseld.
 msg.cancelled=Geannuleerd voordat er iets werd gewist.
 msg.cancelled_overwrite=Geannuleerd tijdens het overschrijven: een deel van de schijf bevat nog de oude gegevens.
 msg.incomplete_overwrite=Het overschrijven is door een fout gestopt: een deel van de schijf bevat nog de oude gegevens.
+msg.bad_sectors={1} plek(ken) van de schijf ({2}) konden door schrijffouten niet worden overschreven en bevatten mogelijk nog oude gegevens. De rest is overschreven. Vernietig de schijf als de gegevens vertrouwelijk waren.
 msg.cancelled_verify=De controle is geannuleerd: het is niet aangetoond dat de gegevens weg zijn.
 msg.no_data_before=De schijf was al leeg; de controle kan dus niet aantonen dat er gegevens zijn verwijderd.
 msg.password_left=Het ATA-wachtwoord "{1}" is misschien nog op de schijf ingesteld.

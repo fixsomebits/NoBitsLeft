@@ -170,6 +170,7 @@ msg.drive_changed=Dysk został odłączony lub zamieniony podczas wymazywania.
 msg.cancelled=Anulowano, zanim cokolwiek wymazano.
 msg.cancelled_overwrite=Anulowano podczas nadpisywania: część dysku nadal zawiera stare dane.
 msg.incomplete_overwrite=Nadpisywanie przerwano z powodu błędu: część dysku nadal zawiera stare dane.
+msg.bad_sectors=Miejsc na dysku, których nie udało się nadpisać z powodu błędów zapisu: {1} ({2}). Mogą nadal zawierać stare dane. Reszta została nadpisana. Jeśli dane były poufne, zniszcz dysk.
 msg.cancelled_verify=Weryfikację anulowano: nie dowiedziono, że dane zniknęły.
 msg.no_data_before=Dysk był już pusty, więc weryfikacja nie może wykazać usunięcia danych.
 msg.password_left=Na dysku może być nadal ustawione hasło ATA "{1}".

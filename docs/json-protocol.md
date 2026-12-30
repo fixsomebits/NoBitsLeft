@@ -98,7 +98,8 @@ After an erase the drive has a new `fp`. If the drive could be read, `now` in th
 Also `job` (`erase`), `method`, `verify`, `seconds`, `warnings`, `alternatives`, `test_data` (`places`, `intact`,
 `bytes`; 0 places: none were written; `removed`: taken away again), `held` (see `hold_frozen`), `attempts`, `password_left` with `password`, and `report`,
 `report_ok`, `report_error`. For overwriting also `passes`, `only_if_data`, and in `attempts`: `skipped` (bytes at the beginning
-that were empty and left alone), `written` (bytes, all passes together) and `passes_done`.
+that were empty and left alone), `written` (bytes, all passes together) and `passes_done`; if places could not be written also `bad_count`,
+`bytes_bad` and `bad` (the first 100 of them: `offset`, `length`). The result is then `not_erased`, with the warning `bad_sectors`.
 
 `result` of a check: `empty`, `data`, `unreadable`, `refused` or `cancelled`; also `job` (`check`),
 `verify`, `complete` (the whole drive was read, without read errors), `seconds`, `blocks_data`, `blocks_empty`, `blocks_unreadable` and `bytes`.

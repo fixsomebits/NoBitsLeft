@@ -133,6 +133,12 @@ In the GUI (setting "Extent") this is automatic: on for hard disks and off for S
 quick format an SSD reports deleted areas as empty (TRIM) although the data may still be in its
 chips. Hard disks that know TRIM (many with SMR), RAID volumes and virtual disks count as unknown. On the command line it is off unless given.
 
+Broken sectors: a place that cannot be written is tried again in smaller pieces and then skipped, and
+the rest of the drive is overwritten. The report lists these places (to 4 KiB). They may still hold old data, so
+the result stays "not erased", also if everything else is empty: decide yourself whether that is
+enough, or destroy the drive. If nothing can be written any more (e.g. write protection, drive
+unplugged), overwriting stops.
+
 Test data: if no data is found before erasing, the verification proves nothing,
 because an ignored erase command looks just the same. So NoBitsLeft then writes
 random data to up to 64 of the checked places (at most 64 MiB, only places that were read

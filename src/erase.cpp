@@ -234,6 +234,8 @@ struct Ctx { const Drive & d; const EraseOptions & o; Attempt & a; EraseResult &
 
 std::vector<uint64_t> volume_positions(const Drive & d);
 
+static std::string where(uint64_t off, uint64_t len);
+
 static bool m_overwrite(Ctx & c)
 {
   const Drive & d = c.d;
@@ -305,6 +307,7 @@ static bool m_overwrite(Ctx & c)
     const Pass & p = c.o.passes[i];
     uint64_t done = 0;
     std::string err;
+    std::vector<BadRange> bad;
     const double tp = now_s();
     const std::string what = np == 1 ? std::string(L("overwrite", "überschreiben")) : fmt(L("pass %u/%u (%s)", "Durchgang %u/%u (%s)"), i + 1, np, pass_name(p).c_str());
     progress_step("write", i + 1, np);
@@ -312,8 +315,14 @@ static bool m_overwrite(Ctx & c)
     const bool ok = os_write_pass(d, from, p, c.o.seed + i, [&](uint64_t n) {
       progress_line(what.c_str(), from + part * i + n, total, now_s() - t0);
       return !progress_cancelled();
-    }, done, err) && done >= part;
+    }, done, err, bad) && done + range_bytes(bad) >= part;
     c.a.written += done;
+    if (ok && !bad.empty()) {              // if not: "the rest still holds the old data" says it all
+      status_end();
+      if (!err.empty() && c.a.bad.empty()) c.a.log.push_back(err);
+      c.a.bad.insert(c.a.bad.end(), bad.begin(), bad.end());
+      c.a.bad = join_ranges(c.a.bad);
+    }
     const double s = now_s() - tp;
     if (np > 1)
       c.a.log.push_back(fmt(L("pass %u of %u (%s): %s, %s, %.0f MB/s", "Durchgang %u von %u (%s): %s, %s, %.0f MB/s"), i + 1, np, pass_name(p).c_str(),
@@ -325,6 +334,13 @@ static bool m_overwrite(Ctx & c)
   const double s = now_s() - w0;
   c.a.message = fmt(L("%s written, %.0f MB/s", "%s geschrieben, %.0f MB/s"), size_str(c.a.written).c_str(), s > 0 ? c.a.written / 1e6 / s : 0.0);
   if (np > 1) c.a.message += fmt(L(", %u passes: %s", ", %u Durchgänge: %s"), np, passes_name(c.o.passes).c_str());
+  if (!c.a.bad.empty()) {
+    c.a.message += fmt(L("; not writable: %s", "; nicht beschreibbar: %s"), size_str(range_bytes(c.a.bad)).c_str());
+    for (size_t i = 0; i < c.a.bad.size(); i++) {
+      if (i == 20) { c.a.log.push_back(fmt(L("... and %zu more places", "... und %zu weitere Stellen"), c.a.bad.size() - i)); break; }
+      c.a.log.push_back(L("not writable: ", "nicht beschreibbar: ") + where(c.a.bad[i].off, c.a.bad[i].len));
+    }
+  }
   return true;
 }
 
@@ -851,7 +867,8 @@ const char * erase_verdict(const EraseResult & r, Level verify)
     return r.already_empty ? "already_empty" : verify.is(Level::None) ? "erased_unverified" : r.used >= 0 && r.attempts[(size_t)r.used].cmp.meaningful ? "erased" : "erased_unproven";
   // Completed, but the verification never came to an end. If it did, it has found data, or there would
   // be no next method to cancel
-  if (r.cancelled) return !r.attempts.empty() && r.attempts.back().command_ok && !r.attempts.back().verified ? "erased_unchecked" : "cancelled";
+  if (r.cancelled) return !r.attempts.empty() && r.attempts.back().command_ok && !r.attempts.back().bad.empty() ? "not_erased" :
+                             !r.attempts.empty() && r.attempts.back().command_ok && !r.attempts.back().verified ? "erased_unchecked" : "cancelled";
   return r.refused.empty() ? "not_erased" : "refused";
 }
 
@@ -1050,6 +1067,10 @@ bool erase_drive(const Drive & d, const EraseOptions & o, EraseResult & r, Volum
       return cancel_before();
     }
     for (auto & l : a.log) out("  %s\n", l.c_str());
+    if (!a.bad.empty() && !a.stop)
+      r.warnings.push_back(Msg("bad_sectors", fmt(L("%zu place(s) (%s) could not be overwritten because of write errors and may still hold old data.",
+                                                    "%zu Stelle(n) (%s) ließen sich wegen Schreibfehlern nicht überschreiben und enthalten evtl. noch alte Daten."),
+                                                    a.bad.size(), size_str(range_bytes(a.bad)).c_str()), { std::to_string(a.bad.size()), size_str(range_bytes(a.bad)) }));
     if (a.password_left)
       r.warnings.push_back(Msg("password_left", fmt(L("The ATA password \"%s\" may still be set on the drive; unlock it with this password.",
                                  "Auf dem Laufwerk ist evtl. noch das ATA-Passwort \"%s\" gesetzt; damit entsperren."), a.password.c_str()), { a.password }));
@@ -1087,6 +1108,7 @@ bool erase_drive(const Drive & d, const EraseOptions & o, EraseResult & r, Volum
         if (a.stop_if_unverified) break;
         continue;
       }
+      if (!a.bad.empty()) continue;      // completed, but not everywhere
       r.used = (int)r.attempts.size() - 1;
       break;
     }
@@ -1118,6 +1140,21 @@ bool erase_drive(const Drive & d, const EraseOptions & o, EraseResult & r, Volum
     // Overwriting writes zeros: anything else than empty blocks means it did not work
     if (m == Method::Overwrite && (a.cmp.changed_after || a.cmp.new_data)) a.cmp.erased = false;
     print_comparison(a.cmp);
+    if (!a.bad.empty()) {
+      // Never "erased", even if none of the samples has met a broken place. But was the rest all right?
+      Snapshot b = r.before, n = r.after;
+      size_t i = 0;
+      for (const auto & x : b.samples)
+        for (unsigned o = 0; o < x.len; o += b.sub, i++)
+          if (i < b.cls.size() && i < n.cls.size() && in_ranges(a.bad, x.off + o, std::min(b.sub, x.len - o))) b.cls[i] = n.cls[i] = CLS_ZERO;
+      const Comparison rest = compare(b, n);
+      if (r.have_after && rest.erased && !rest.changed_after && !rest.new_data) {
+        a.rest_empty = true;
+        out("  %s\n", L("Everything else that was checked is empty.", "Alles andere, was geprüft wurde, ist leer."));
+        continue;
+      }
+      a.cmp.erased = false;
+    }
     if (a.cmp.erased) {
       if (!method_is_crypto(m) && a.cmp.changed_after)
         r.warnings.push_back(Msg("other_data", L("After a non-cryptographic method some blocks contain other data instead of zeros (allowed, but unusual).",

@@ -47,6 +47,8 @@ struct Attempt {
   uint64_t skipped = 0;                  // overwriting: bytes at the beginning that were read, found empty and left alone
   uint64_t written = 0;                  // overwriting: bytes written, all passes together
   unsigned passes_done = 0;
+  std::vector<BadRange> bad;             // overwriting: places that could not be written in at least one pass; what was there may still be there
+  bool rest_empty = false;               // bad places, but the verification found nothing anywhere else
 };
 
 struct EraseResult {

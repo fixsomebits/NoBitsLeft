@@ -170,6 +170,7 @@ msg.drive_changed=The drive was removed or replaced during the erase.
 msg.cancelled=Cancelled before anything was erased.
 msg.cancelled_overwrite=Cancelled while overwriting: part of the drive still holds the old data.
 msg.incomplete_overwrite=Overwriting stopped because of an error: part of the drive still holds the old data.
+msg.bad_sectors={1} place(s) of the drive ({2}) could not be overwritten because of write errors and may still hold old data. The rest was overwritten. If the data was confidential, destroy the drive.
 msg.cancelled_verify=The verification was cancelled: not proven that the data is gone.
 msg.no_data_before=The drive was already empty, so the verification cannot show that data was removed.
 msg.password_left=The ATA password "{1}" may still be set on the drive.

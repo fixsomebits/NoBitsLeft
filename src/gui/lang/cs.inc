@@ -170,6 +170,7 @@ msg.drive_changed=Disk byl během mazání odpojen nebo vyměněn.
 msg.cancelled=Zrušeno dříve, než se cokoli smazalo.
 msg.cancelled_overwrite=Zrušeno při přepisování: část disku stále obsahuje stará data.
 msg.incomplete_overwrite=Přepisování skončilo chybou: část disku stále obsahuje stará data.
+msg.bad_sectors=Místa na disku, která se kvůli chybám zápisu nepodařilo přepsat: {1} ({2}). Mohou stále obsahovat stará data. Zbytek byl přepsán. Pokud byla data důvěrná, disk zničte.
 msg.cancelled_verify=Ověření bylo zrušeno: není prokázáno, že data zmizela.
 msg.no_data_before=Disk byl už předtím prázdný, ověření proto nemůže prokázat odstranění dat.
 msg.password_left=Na disku může být stále nastaveno heslo ATA "{1}".

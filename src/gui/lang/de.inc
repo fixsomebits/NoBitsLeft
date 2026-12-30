@@ -170,6 +170,7 @@ msg.drive_changed=Das Laufwerk wurde während des Löschens entfernt oder getaus
 msg.cancelled=Abgebrochen, bevor etwas gelöscht wurde.
 msg.cancelled_overwrite=Beim Überschreiben abgebrochen: Ein Teil des Laufwerks enthält noch die alten Daten.
 msg.incomplete_overwrite=Das Überschreiben ist an einem Fehler gescheitert: Ein Teil des Laufwerks enthält noch die alten Daten.
+msg.bad_sectors={1} Stelle(n) des Laufwerks ({2}) ließen sich wegen Schreibfehlern nicht überschreiben und enthalten evtl. noch alte Daten. Der Rest wurde überschrieben. Bei vertraulichen Daten das Laufwerk zerstören.
 msg.cancelled_verify=Die Prüfung wurde abgebrochen: Es ist nicht nachgewiesen, dass die Daten weg sind.
 msg.no_data_before=Das Laufwerk war schon vorher leer; die Prüfung kann daher nicht zeigen, dass Daten entfernt wurden.
 msg.password_left=Auf dem Laufwerk ist evtl. noch das ATA-Passwort "{1}" gesetzt.

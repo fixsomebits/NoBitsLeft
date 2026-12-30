@@ -451,6 +451,8 @@ RESULT: ERASED and verified - Overwrite</code></pre>
 <pre><code>hdparm --user-master u --security-unlock password /dev/sdX
 hdparm --user-master u --security-disable password /dev/sdX</code></pre>
 <p>If it was erased in WinPE, put <code>AutoATAWindowsString12345678901</code> in place of <code>password</code> in both lines. Afterwards erase the drive again with NoBitsLeft. After five wrong passwords the drive has to be switched off and on.</p>
+<h3 id="broken">Some places could not be overwritten</h3>
+<p>The drive has broken sectors. NoBitsLeft tries them again in small pieces, skips what really cannot be written and overwrites the rest. The report lists the places. Because old data may still be there, the result is NOT ERASED, even if everything else is empty. Often it is only a few kilobytes, and special equipment is needed to read them, but nobody can tell you what they contain. If the data was confidential, destroy the drive.</p>
 <h3 id="hidden">Areas hidden by the drive</h3>
 <p>Some computer manufacturers make a hard disk look smaller than it is and hide a recovery system at its end (HPA or DCO). The operating system does not see this area, so overwriting and checking do not reach it, and NoBitsLeft does not detect it. If in doubt, compare the size with the label of the drive. On Linux, <code>hdparm -N /dev/sdX</code> shows a hidden area.</p>
 

@@ -170,6 +170,7 @@ msg.drive_changed=La unidad se retiró o se cambió durante el borrado.
 msg.cancelled=Cancelado antes de borrar nada.
 msg.cancelled_overwrite=Cancelado durante la sobrescritura: parte de la unidad aún contiene los datos antiguos.
 msg.incomplete_overwrite=La sobrescritura se detuvo por un error: parte de la unidad aún contiene los datos antiguos.
+msg.bad_sectors={1} lugar(es) de la unidad ({2}) no se pudieron sobrescribir por errores de escritura y pueden contener aún datos antiguos. El resto se ha sobrescrito. Si los datos eran confidenciales, destruya la unidad.
 msg.cancelled_verify=Se canceló la verificación: no está demostrado que los datos hayan desaparecido.
 msg.no_data_before=La unidad ya estaba vacía, así que la verificación no puede demostrar que se eliminaron datos.
 msg.password_left=Es posible que la contraseña ATA "{1}" siga activa en la unidad.
