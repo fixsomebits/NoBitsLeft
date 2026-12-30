@@ -258,13 +258,16 @@ struct Row {
     if (d.contains("health")) for (const auto & m : d["health"].value("findings", json::array())) t += (t.empty() ? "" : "\n") + bullet + msg_text(m);
     return t;
   }
-  wxString health_facts() const
+  wxString health_facts(const wxString & bullet) const      // one line each
   {
     wxString t;
     if (!d.contains("health")) return t;
     const json & h = d["health"];
     for (const char * k : { "hours", "written", "wear", "spare", "temperature", "reallocated", "pending", "uncorrectable", "media_errors" })
-      if (h.contains(k)) t += (t.empty() ? "" : "; ") + tr_args(std::string("fact.") + k, { !strcmp(k, "written") ? size_text(num(h, k)) : wxString::Format("%llu", (unsigned long long)num(h, k)) });
+      if (h.contains(k)) {
+        const wxString x = tr_args(std::string("fact.") + k, { !strcmp(k, "written") ? size_text(num(h, k)) : wxString::Format("%llu", (unsigned long long)num(h, k)) });
+        t += (t.empty() ? "" : "\n") + bullet + x.Left(1).Upper() + x.Mid(1);
+      }
     return t;
   }
   bool has_flag(const char * f) const { for (const auto & x : d["flags"]) if (x == f) return true; return false; }
@@ -1250,7 +1253,7 @@ public:
   }
 };
 
-enum { ID_REFRESH = wxID_HIGHEST + 1, ID_UNFREEZE, ID_ALL, ID_NONE, ID_INVERT, ID_DIR, ID_OPENDIR, ID_REPORTS, ID_WEB, ID_CANCELWORK, ID_OPENREPORT, ID_ANIM, ID_WOKE, ID_DATABASE, ID_AUTODB, ID_OFFER, ID_LOCKED, ID_EXPLAIN, ID_MANUAL, ID_THEME, ID_CONFIRM = ID_THEME + 3, ID_PARALLEL = ID_CONFIRM + 6, ID_LANG = ID_PARALLEL + 65 };
+enum { ID_REFRESH = wxID_HIGHEST + 1, ID_UNFREEZE, ID_ALL, ID_NONE, ID_INVERT, ID_DIR, ID_OPENDIR, ID_REPORTS, ID_WEB, ID_CANCELWORK, ID_OPENREPORT, ID_ANIM, ID_WOKE, ID_DATABASE, ID_AUTODB, ID_ROWCHECK, ID_ROWERASE, ID_ROWCANCEL, ID_OFFER, ID_LOCKED, ID_EXPLAIN, ID_MANUAL, ID_THEME, ID_CONFIRM = ID_THEME + 3, ID_PARALLEL = ID_CONFIRM + 6, ID_LANG = ID_PARALLEL + 65 };
 
 static void apply_theme();
 
@@ -1713,12 +1716,7 @@ private:
       unsigned r = model_->GetRow(e.GetItem());
       if (r < model_->view.size()) { last_result_.clear(); model_->view[r]->checked = !model_->view[r]->checked; model_->RowChanged(r); update_state(); }
     });
-    list_->Bind(wxEVT_DATAVIEW_ITEM_CONTEXT_MENU, [this](wxDataViewEvent &) {
-      wxMenu m;
-      m.Append(ID_OPENREPORT, tr("btn.open_report"))->Enable(!report_path().empty());
-      m.Append(ID_CANCELWORK, tr("btn.cancel"))->Enable(working());
-      PopupMenu(&m);
-    });
+    list_->Bind(wxEVT_DATAVIEW_ITEM_CONTEXT_MENU, [this](wxDataViewEvent & e) { const wxDataViewItem i = e.GetItem(); CallAfter([this, i] { drive_menu(i); }); });
     scope_->Bind(wxEVT_CHOICE, [this](wxCommandEvent &) { int i = scope_->GetSelection(); if (i >= 0 && i < N_SCOPE) apply([i](Settings & s) { s.scope = (Settings::Scope)i; }); });
     verify_->Bind(wxEVT_CHOICE, [this](wxCommandEvent &) { int i = verify_->GetSelection(); if (i >= 0 && i < N_VERIFY) { std::string v = VERIFY[i]; apply([v](Settings & s) { s.verify = v; }); } });
     passes_->Bind(wxEVT_CHOICE, [this](wxCommandEvent &) { int i = passes_->GetSelection(); if (i >= 0 && i < N_PASSES) { std::string v = PASSES[i]; apply([v](Settings & s) { s.passes = v; }); update_state(); } });
@@ -1830,15 +1828,18 @@ private:
   }
   // Ticked drives that have nothing to do. Locked ones may be ticked too, because checking only reads.
   // Erasing gets the others
-  std::vector<Row *> erasable() const
+  using Only = std::set<std::string>;    // "id|fp" of the drives that are meant, instead of the ticked ones
+  std::vector<Row *> erasable(const Only * only = nullptr) const
   {
-    auto r = checkable();
+    auto r = checkable(only);
     r.erase(std::remove_if(r.begin(), r.end(), [](Row * x) { return x->locked; }), r.end());
     return r;
   }
-  std::vector<Row *> checkable() const
+  std::vector<Row *> checkable(const Only * only = nullptr) const
   {
-    auto r = checked();
+    std::vector<Row *> r;
+    if (only) { for (const auto & x : rows_) if (only->count(x->id + "|" + x->fp)) r.push_back(x.get()); }
+    else r = checked();
     r.erase(std::remove_if(r.begin(), r.end(), [](Row * x) { return x->active(); }), r.end());
     return r;
   }
@@ -2101,8 +2102,8 @@ private:
         case C_CONTENT: t = r.content(); break;
         case C_HEALTH: {
           t = r.health_reasons("");
-          const wxString f = r.health_facts();
-          if (!f.empty()) t += (t.empty() ? "" : "\n") + f;
+          const wxString f = r.health_facts("");
+          if (!f.empty()) t += (t.empty() ? "" : "\n\n") + f;
           break;
         }
       }
@@ -2199,9 +2200,13 @@ private:
         for (const wxString & y : { str(v, "fs"), size_text(num(v, "size")), wxString(yes(v, "bitlocker") ? "BitLocker" : "") }) if (!y.empty()) x += (x.empty() ? "" : ", ") + y;
         t += str(v, "name") + (x.empty() ? "" : " - ") + x + "\n";
       }
-      t += "\n" + tr("detail.health", { r->health_text() }) + "\n";
-      for (const wxString & x : { r->health_reasons(L"  \u2022 "), r->health_facts().empty() ? wxString() : L"  \u2022 " + r->health_facts() }) if (!x.empty()) t += x + "\n";
-      const bool running = r->state == Row::Running, ran = !str(r->result, "result").empty();
+      // Whoever is waiting for a result wants to see that first
+      auto health = [&] {
+        t += "\n" + tr("detail.health", { r->health_text() }) + "\n";
+        for (const wxString & x : { r->health_reasons(L"  \u2022 "), r->health_facts(L"  \u2022 ") }) if (!x.empty()) t += x + "\n";
+      };
+      const bool running = r->state == Row::Running, ran = !str(r->result, "result").empty(), later = running || ran || r->state == Row::Queued;
+      if (!later) health();
       if (running) {
         head(tr("detail.head_now"));
         t += now_lines(*r);
@@ -2250,6 +2255,7 @@ private:
         if (!str(r->result, "report").empty()) t += yes(r->result, "report_ok") ? tr("detail.report", { str(r->result, "report") }) + "\n" : tr("detail.report_failed", { str(r->result, "report_error") }) + "\n";
       }
       if ((running || ran) && hs.size() == 1 && !r->log.empty()) t += tr(running ? "detail.log_now" : "detail.log") + "\n" + r->log;
+      if (later) health();
       if (r->locked) { t += "\n"; lines("detail.locked", r->d["refused"]); }
       else if (!running) {
         head(tr("detail.head_next"));
@@ -2606,10 +2612,47 @@ private:
     }
   }
 
-  void start(Job job)
+  // Right mouse button. Here everything is about the highlighted drives, whatever is ticked: nobody clicks on
+  // one drive and wants to erase another one
+  void drive_menu(const wxDataViewItem & item)
+  {
+    if (modal_open()) return;
+    if (item.IsOk() && !list_->IsSelected(item)) {
+      wxDataViewItemArray a;
+      a.push_back(item);
+      list_->SetSelections(a);
+      show_settings();
+      show_detail();
+      update_state();
+    }
+    Only only;
+    bool idle = false, erase = false, active = false;
+    for (Row * r : highlighted()) {
+      only.insert(r->id + "|" + r->fp);
+      active |= r->active();
+      idle |= !r->active();
+      erase |= !r->active() && !r->locked;
+    }
+    if (only.empty()) return;
+    wxMenu m;
+    m.Append(ID_ROWCHECK, tr("btn.check") + " ...")->Enable(ready() && idle);
+    m.Append(ID_ROWERASE, tr("btn.erase") + " ...")->Enable(ready() && erase);
+    m.Append(ID_ROWCANCEL, tr("btn.cancel") + " ...")->Enable(active && !napping_);
+    m.AppendSeparator();
+    m.Append(ID_OPENREPORT, tr("btn.open_report"))->Enable(!report_path().empty());
+    // The list may be another one when the menu is closed, so rows are looked up again by name and fingerprint
+    switch (GetPopupMenuSelectionFromUser(m)) {
+      case ID_ROWCHECK: start(Check, &only); break;
+      case ID_ROWERASE: start(Erase, &only); break;
+      case ID_ROWCANCEL: cancel_work(&only); break;
+      case ID_OPENREPORT: open_report(); break;
+    }
+  }
+
+  void start(Job job, const Only * only = nullptr)
   {
     if (!ready()) return;
-    auto rs = job == Check ? checkable() : erasable();
+    auto rs = job == Check ? checkable(only) : erasable(only);
     if (rs.empty()) return;
     if (job == Check) {
       const int answer = CheckDialog(this, rs, names(rs), check_mode_).ShowModal();
@@ -2619,7 +2662,7 @@ private:
     }
     unsigned secs = nap();
     wxString left_out;
-    for (Row * r : checkable()) if (r->locked) left_out += (left_out.empty() ? "" : ", ") + r->model() + " (" + str(r->d, "label") + ")";
+    for (Row * r : checkable(only)) if (r->locked) left_out += (left_out.empty() ? "" : ", ") + r->model() + " (" + str(r->d, "label") + ")";
     ConfirmDialog dlg(this, rs, confirm_sort_, on_linux_, secs, confirm_, left_out, working());
     const int answer = dlg.ShowModal();
     if (secs != nap()) nap_ = secs;
@@ -2840,9 +2883,11 @@ private:
     CallAfter([this] { show_done(); });
   }
 
-  void cancel_work()
+  void cancel_work(const Only * only = nullptr)
   {
-    const std::vector<std::string> active = cancellable();
+    std::vector<std::string> active;
+    if (only) { for (Row * r : model_->view) if (r->active() && only->count(r->id + "|" + r->fp)) active.push_back(r->id); }
+    else active = cancellable();
     if (active.empty()) return;
     auto source = [this, active] {
       std::vector<CancelDialog::Item> v;
