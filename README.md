@@ -303,6 +303,7 @@ On Ubuntu 24.04 or similar, for both systems:
 ```
 sudo apt install g++ g++-mingw-w64-x86-64-posix libgtk-3-dev zip curl python3
 export CXX=x86_64-w64-mingw32-g++-posix WINDRES=x86_64-w64-mingw32-windres
+sh tools/update-drivedb.sh  # optional: the latest drive database of smartmontools
 sh build.sh                 # command line programs and unit tests; QUICK=1 skips the slowest one
 WXCXX=x86_64-w64-mingw32-g++-posix WXCC=x86_64-w64-mingw32-gcc-posix sh tools/build-wx.sh
 sh build-gui.sh             # GUI, needs wxWidgets from the step before
