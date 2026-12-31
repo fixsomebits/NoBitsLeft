@@ -281,10 +281,15 @@ Linux live medium, the manufacturer's tool and NVMe driver.
 
 ## Requirements
 
-- Windows 10 or 11, 64 bit, administrator rights
+- Windows 10 or 11, 64 bit, administrator rights. It also runs in WinPE (64 bit)
 - Linux, 64 bit, root rights. The command line program is static and runs on
   any distribution. The GUI needs glibc 2.38 or newer (e.g. Ubuntu 24.04,
-  Debian 13), GTK 3 and `pkexec` with a polkit agent, which most desktops have
+  Debian 13), GTK 3 and `pkexec` with a polkit agent, which most desktops have.
+  It also runs in a Linux live system
+
+The drive of the running system cannot be erased. To erase it, start the computer from another medium, e.g. a USB stick
+with WinPE or a Linux live system, and run NoBitsLeft there. WinPE also allows some erase commands that a
+running Windows blocks (see [What Windows allows](#what-windows-allows)).
 
 ## Is the download genuine?
 
@@ -326,7 +331,6 @@ everything that depends on the operating system is behind `src/os.h`
   ask the drive for its real size and to show a warning in the program and in the report if it is larger
   than the visible size, or if the drive does not answer this question (some drivers and USB adapters may block it).
   Until then, `hdparm -N /dev/sdX` shows an HPA on Linux.
-- Bootable Linux medium for system drives
 
 ## Thanks
 
