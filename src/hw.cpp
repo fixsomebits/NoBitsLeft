@@ -187,6 +187,23 @@ bool is_working(int num, Drive * known)
   return true;
 }
 
+static std::map<int, Drive> g_asked;
+void set_asked(const Drive & d, bool on)
+{
+  std::lock_guard<std::mutex> g(g_working_mx);
+  if (on) g_asked[d.num] = d;
+  else g_asked.erase(d.num);
+}
+bool leave_alone(int num, Drive * known)
+{
+  if (is_working(num, known)) return true;
+  std::lock_guard<std::mutex> g(g_working_mx);
+  auto x = g_asked.find(num);
+  if (x == g_asked.end()) return false;
+  if (known) *known = x->second;
+  return true;
+}
+
 std::vector<Drive> list_drives()
 {
   std::vector<Drive> r = os_list_drives();

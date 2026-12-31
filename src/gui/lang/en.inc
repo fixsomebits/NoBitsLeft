@@ -447,6 +447,7 @@ fact.reallocated=reallocated sectors: {1}
 fact.pending=pending sectors: {1}
 fact.uncorrectable=uncorrectable sectors: {1}
 fact.media_errors=media errors: {1}
+confirm.asked=Health not known yet, because the drive has not answered so far: {1}.
 confirm.sick=In bad health: {1}. Erasing may fail or leave places out. It can be done anyway.
 menu.database=Update the &drive database
 menu.auto_database=Update the &drive database automatically

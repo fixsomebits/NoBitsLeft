@@ -431,6 +431,7 @@ fact.reallocated=nahrazené sektory: {1}
 fact.pending=čekající sektory: {1}
 fact.uncorrectable=neopravitelné sektory: {1}
 fact.media_errors=chyby média: {1}
+confirm.asked=Stav zatím není znám, protože disk ještě neodpověděl: {1}.
 confirm.sick=Ve špatné kondici: {1}. Mazání může selhat nebo některá místa vynechat. Přesto je možné.
 menu.database=Aktualizovat &databázi disků
 menu.auto_database=Aktualizovat databázi disků automati&cky

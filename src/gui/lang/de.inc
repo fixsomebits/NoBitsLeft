@@ -431,6 +431,7 @@ fact.reallocated=ersetzte Sektoren: {1}
 fact.pending=wartende Sektoren: {1}
 fact.uncorrectable=nicht korrigierbare Sektoren: {1}
 fact.media_errors=Medienfehler: {1}
+confirm.asked=Zustand noch nicht bekannt, weil das Laufwerk bisher nicht geantwortet hat: {1}.
 confirm.sick=Zustand schlecht: {1}. Das Löschen kann scheitern oder Stellen auslassen. Möglich ist es trotzdem.
 menu.database=Laufwerks&datenbank aktualisieren
 menu.auto_database=Laufwerksdatenbank a&utomatisch aktualisieren

@@ -81,8 +81,8 @@ static Msg not_readable() { return Msg("h_unreadable", L("The health data of the
 
 static void wear_and_heat(Health & h, int limit)
 {
-  if (h.wear >= 100) add_n(h, Health::Caution, "h_worn_out", L("The life time given by the manufacturer is used up, in %", "Die vom Hersteller angegebene Lebensdauer ist verbraucht, in %"), h.wear);
-  else if (h.wear >= 90) add_n(h, Health::Caution, "h_worn", L("The life time given by the manufacturer is almost used up, in %", "Die vom Hersteller angegebene Lebensdauer ist fast verbraucht, in %"), h.wear);
+  if (h.wear >= 100) add(h, Health::Caution, Msg("h_worn_out", fmt(L("The life time given by the manufacturer is used up: %d %%", "Die vom Hersteller angegebene Lebensdauer ist verbraucht: %d %%"), h.wear), { std::to_string(h.wear) }));
+  else if (h.wear >= 90) add(h, Health::Caution, Msg("h_worn", fmt(L("The life time given by the manufacturer is almost used up: %d %%", "Die vom Hersteller angegebene Lebensdauer ist fast verbraucht: %d %%"), h.wear), { std::to_string(h.wear) }));
   if (h.temperature > 0 && limit > 0 && h.temperature >= limit)
     add(h, Health::Caution, Msg("h_hot", fmt(L("The drive is too hot: %d °C (limit %d °C)", "Das Laufwerk ist zu heiß: %d °C (Grenze %d °C)"), h.temperature, limit), { std::to_string(h.temperature), std::to_string(limit) }));
 }
@@ -112,7 +112,7 @@ Health rate_nvme(const uint8_t * g, unsigned warn_temp, bool selftest_failed)
   const unsigned w = g[0];
   if (w & 0x01) add(h, Health::Bad, Msg("h_cw_spare", L("Critical warning: hardly any spare blocks left", "Kritische Warnung: kaum noch Reserveblöcke")));
   if (w & 0x04) add(h, Health::Bad, Msg("h_cw_reliability", L("Critical warning: the drive is no longer reliable", "Kritische Warnung: Das Laufwerk ist nicht mehr zuverlässig")));
-  if (w & 0x08) add(h, Health::Bad, Msg("h_cw_readonly", L("Critical warning: the drive can only be read any more", "Kritische Warnung: Das Laufwerk lässt sich nur noch lesen")));
+  if (w & 0x08) add(h, Health::Bad, Msg("h_cw_readonly", L("Critical warning: the drive can only be read now", "Kritische Warnung: Das Laufwerk lässt sich nur noch lesen")));
   if (w & 0x10) add(h, Health::Bad, Msg("h_cw_backup", L("Critical warning: the protection against power failure is defective", "Kritische Warnung: Der Schutz bei Stromausfall ist defekt")));
   if (w & 0xe0) add(h, Health::Bad, Msg("h_cw_other", fmt(L("Critical warning: 0x%02x", "Kritische Warnung: 0x%02x"), w), { fmt("0x%02x", w) }));
   if (w & 0x02) add(h, Health::Caution, Msg("h_cw_hot", L("Critical warning: the temperature is out of range", "Kritische Warnung: Die Temperatur ist außerhalb des zulässigen Bereichs")));

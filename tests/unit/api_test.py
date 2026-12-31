@@ -72,14 +72,14 @@ check("health later", 5 < len(slow) < 24, slow)
 x = by["DEMO-SA-0016"] if "DEMO-SA-0016" in by else [d for d in ds if d["id"] in slow][-1]
 k.send({"cmd": "check", "drives": [{"id": x["id"], "fp": x["fp"], "verify": "quick"}]})
 order = []
-while len([e for e in order if e["event"] == "health"]) < len(slow) or not any(e["event"] == "started" for e in order):
+while len([e for e in order if e["event"] == "health"]) < len(slow) or not any(e["event"] == "result" for e in order):
     e = k.q.get(timeout=30)
     order.append(e)
     if e["event"] == "health":
         later[e["drive"]]["health"] = e["health"]
         check("health event", e["drive"] in slow and e["fp"] == later[e["drive"]]["fp"], e)
 pos = lambda ev: [i for i, e in enumerate(order) if e["event"] == ev and e.get("drive") == x["id"]]
-check("order waits for the answer", x["id"] not in slow or pos("health")[0] < pos("started")[0], [(e["event"], e.get("drive")) for e in order])
+check("order waits for the answer", x["id"] not in slow or pos("health")[0] < pos("result")[0], [(e["event"], e.get("drive")) for e in order])
 check("health later is the same", {i: d["health"] for i, d in later.items()} == {d["id"]: d["health"] for d in ds})
 k.wait("idle")
 k.p.stdin.close()

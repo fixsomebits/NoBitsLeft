@@ -500,6 +500,8 @@ bool os_write_data(const char * name, const std::string & text, std::string & wh
     }
   }
   if (!ok) why = narrow(dir) + ": " + err_str(err);
+  // Anybody may have created this folder before us, and then we do not trust it
+  if (!ok && err == ERROR_ACCESS_DENIED) why += L(" Please delete this folder and try again.", " Bitte diesen Ordner löschen und es noch einmal versuchen.");
   return ok;
 }
 
@@ -871,7 +873,7 @@ std::vector<Drive> os_list_drives()
   auto vols = all_volumes(problem);
   for (int n = 0; n < 256; n++) {
     Drive d;
-    if (is_working(n, &d)) { r.push_back(d); continue; }
+    if (leave_alone(n, &d)) { r.push_back(d); continue; }
     if (!get_drive(n, d)) continue;
     add_volume_details(d, vols[n]);
     r.push_back(d);
@@ -901,7 +903,7 @@ std::vector<std::string> disks_without_media()
   // bridge problem) is not reported as an empty card reader slot
   std::vector<std::string> r;
   for (int n = 0; n < 256; n++) {
-    if (is_working(n)) continue;
+    if (leave_alone(n)) continue;
     HANDLE h = open_disk(n, false);
     if (h == INVALID_HANDLE_VALUE) continue;
     DISK_GEOMETRY_EX g{};

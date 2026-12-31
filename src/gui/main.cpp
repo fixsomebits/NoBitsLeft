@@ -835,6 +835,13 @@ public:
       x->Wrap(FromDIP(1040));
       top->Add(x, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(12));
     }
+    wxString asked;
+    for (Row * r : rows) if (r->health() == "reading") asked += (asked.empty() ? "" : ", ") + r->model() + " (" + str(r->d, "label") + ")";
+    if (!asked.empty()) {
+      auto * x = new wxStaticText(this, wxID_ANY, wxControl::EscapeMnemonics(tr("confirm.asked", { asked })));
+      x->Wrap(FromDIP(1040));
+      top->Add(x, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(12));
+    }
     auto * l = l_ = new wxListCtrl(this, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(1040, 260)), wxLC_REPORT);
     l->AppendColumn("#", wxLIST_FORMAT_LEFT, FromDIP(48));      // line number, later a tick
     int c = 0;
@@ -1324,6 +1331,7 @@ private:
     if (modal_open()) return;            // the next one is open already
     if (!late_list_.is_null()) { const json j = std::move(late_list_); late_list_ = json(); on_event(j); }
     if (late_idle_) { late_idle_ = false; finished(); }
+    if (late_refresh_ && !modal_open()) { late_refresh_ = false; refresh(); }
   }
   std::vector<std::unique_ptr<Row>> rows_;
   json list_notes_ = json::array();
@@ -1346,6 +1354,9 @@ private:
   bool outdated_ = false;                // a drive has changed since the list was ordered
   bool late_idle_ = false;               // finished while a dialog was open
   json late_list_;
+  bool late_refresh_ = false;
+  // Something to say after the next list, one after the other
+  void after_list(std::function<void()> f) { after_list_ = [first = std::move(after_list_), f = std::move(f)] { if (first) first(); f(); }; }
   // Confirmed for erasing, but the computer takes a nap first. The names of the drives may be others
   // afterwards (sdb goes to bed, sdc gets up), the fingerprints are not
   struct Pending { std::string fp; Settings set; std::set<std::string> failed; };      // failed: methods that need no second try
@@ -2395,6 +2406,8 @@ private:
   void refresh()
   {
     if (reading_ || napping_) return;
+    // Not behind the back of somebody who is confirming an erase: while the list is on its way nothing can be started
+    if (modal_open() && connected_ && !rows_.empty()) { late_refresh_ = true; return; }
     if (client_.running() && !connected_) return;                 // still starting
     if (!client_.running()) { connected_ = false; connect(); return; }
     reading_ = true;
@@ -2433,7 +2446,7 @@ private:
 
   void on_end(const wxString & why)
   {
-    connected_ = reading_ = napping_ = run_ = late_idle_ = complete_ = false;
+    connected_ = reading_ = napping_ = run_ = late_idle_ = complete_ = late_refresh_ = false;
     updating_ = 0;
     late_list_ = json();
     orders_.clear();
@@ -2581,8 +2594,7 @@ private:
         if (how == 1) {
           std::map<wxString, std::pair<bool, bool>> before;
           for (const auto & y : rows_) if (y->health() != "reading") before[y->model() + "|" + y->serial() + "|" + y->id] = { y->in_database(), y->health() != "unknown" };
-          after_list_ = [this, t, before, first = std::move(after_list_)] {
-            if (first) first();
+          after_list([this, t, before] {
             wxString now;
             for (const auto & y : rows_) {
               const auto o = before.find(y->model() + "|" + y->serial() + "|" + y->id);
@@ -2590,7 +2602,7 @@ private:
               if ((!o->second.first && y->in_database()) || (!o->second.second && y->health() != "unknown")) now += "\n" + y->model() + " (" + str(y->d, "label") + ")";
             }
             tell(this, t + "\n\n" + (now.empty() ? tr("db.rechecked") : tr("db.recognised") + now));
-          };
+          });
         }
         complete_ = how == 1;
         if (reading_) outdated_ = true; else refresh();
@@ -2608,7 +2620,7 @@ private:
       if (!ok && yes(j, "early")) t += "\n" + tr("unfreeze.early");
       if (!str(j, "error").empty()) t += "\n" + str(j, "error");
       if (pending_.empty()) {
-        after_list_ = [this, t, ok] {
+        after_list([this, t, ok] {
           if (!ok) { tell(this, t, wxICON_WARNING); return; }      // bad news cannot be switched off
           if (!woke_) return;
           wxRichMessageDialog d(this, t, tr("err.title"), wxOK | wxICON_INFORMATION);
@@ -2616,7 +2628,7 @@ private:
           d.ShowCheckBox(tr("wake.hide"));
           d.ShowModal();
           if (d.IsCheckBoxChecked()) { woke_ = false; save_config(); CallAfter([this] { build_menu(); update_state(); }); }
-        };
+        });
         refresh();
         return;
       }
@@ -2645,7 +2657,7 @@ private:
       refill();
       SetStatusText("");
       if (has_text("msg." + c) && c != "drive_replaced" && c != "busy") tell(this, msg_text(j), wxICON_WARNING);
-      else if (c == "drive_replaced" || c == "unknown_drive") { after_list_ = [this, t = tr("err.replaced", { str(j, "text") })] { tell(this, t, wxICON_WARNING); }; if (reading_) outdated_ = true; else refresh(); }
+      else if (c == "drive_replaced" || c == "unknown_drive") { after_list([this, t = tr("err.replaced", { str(j, "text") })] { tell(this, t, wxICON_WARNING); }); if (reading_) outdated_ = true; else refresh(); }
       else if (c == "not_admin") tell(this, tr("err.not_authorised"), wxICON_ERROR);
       else tell(this, tr("err.request", { str(j, "code") + ": " + str(j, "text") }), wxICON_ERROR);
     }

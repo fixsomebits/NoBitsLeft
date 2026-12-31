@@ -28,6 +28,6 @@ if command -v g++ >/dev/null 2>&1; then
       -o out/NoBitsLeft-test $COMMON src/os_linux.cpp
     python3 tests/unit/linux_detect_test.py out/NoBitsLeft-test
     python3 tests/unit/lang_test.py
-    [ -n "$QUICK" ] || python3 tests/unit/api_test.py out/linux-x64/NoBitsLeft     # two minutes, QUICK=1 skips it
+    [ -n "$QUICK" ] || python3 tests/unit/api_test.py out/linux-x64/NoBitsLeft     # seven minutes, QUICK=1 skips it
   fi
 fi

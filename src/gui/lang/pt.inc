@@ -431,6 +431,7 @@ fact.reallocated=setores realocados: {1}
 fact.pending=setores pendentes: {1}
 fact.uncorrectable=setores incorrigíveis: {1}
 fact.media_errors=erros de mídia: {1}
+confirm.asked=Estado ainda desconhecido, porque a unidade ainda não respondeu: {1}.
 confirm.sick=Em mau estado: {1}. O apagamento pode falhar ou deixar partes de fora. Mesmo assim é possível.
 menu.database=Atualizar a &base de dados de unidades
 menu.auto_database=At&ualizar a base de dados de unidades automaticamente

@@ -62,7 +62,7 @@ Every request may contain a `tag` (any value). It is repeated in `accepted` and 
 | Event | Fields |
 |---|---|
 | `hello` | `version`, `protocol`, `os` (`windows`, `linux`), `winpe`, `admin`, `demo`, `database` (version of the drive database) |
-| `database` | `result`: `updated`, `current`, `no_connection`, `no_curl` (Linux: the program curl is missing), `signature` (not signed by smartmontools), `rejected` (not understood) or `write` (could not be saved); `before`, `version`, `detail`, `text` |
+| `database` | `result`: `updated`, `current`, `no_connection`, `no_curl` (Linux: the program curl is missing), `signature` (not signed by smartmontools), `rejected` (not understood) or `write` (could not be saved); `before`, `version`, `detail`, `text`, and `tag` if the request had one. As long as one update is running, another one gets the error `busy` |
 | `drives` | `drives`, `empty_slots`, `notes`, `busy` (work is running) |
 | `health` | `drive`, `fp`, `health` (as in `drives`); only after a `list` with `"health":"later"` |
 | `accepted` | `job`, `drives` (IDs); a result follows for each of them |
@@ -86,7 +86,7 @@ be erased.
 `family` (entry in the drive database), and if known `hours` (power-on), `written` (bytes), `wear` (percent of the life time used up, may be more than 100),
 `spare` (percent left), `temperature` (degrees Celsius), `reallocated`, `pending`, `uncorrectable` (sectors) and `media_errors` (NVMe).
 A drive that is being worked on is not asked: the last known values are repeated.
-`reading`: the drive is still being asked; until the event `health` comes, these are the values of the last time, or `level` is `reading`. An order for such a drive begins when it has answered.
+`reading`: the drive is still being asked; until the event `health` comes, these are the values of the last time, or `level` is `reading`. An order for such a drive waits until it has answered (phase `prepare`); it can be cancelled meanwhile.
 
 A message is `{"code":"pagefile","args":["D:"],"text":"The page file of Windows is on D: ..."}`.
 

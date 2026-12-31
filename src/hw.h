@@ -112,6 +112,9 @@ bool reread_drive(const Drive & old, Drive & now);
 void set_working(const Drive & d, bool on);
 bool is_working(int num, Drive * known = nullptr);
 void none_working();
+// The same for a drive that is just being asked for its health, which some answer only after a long time
+void set_asked(const Drive & d, bool on);
+bool leave_alone(int num, Drive * known = nullptr);      // one or the other
 std::vector<Drive> list_drives();
 bool get_drive(int num, Drive & d);
 // Finds a drive by number ("3", "disk3", "\\.\PhysicalDrive3") or serial number

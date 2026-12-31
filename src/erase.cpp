@@ -337,7 +337,7 @@ static bool m_overwrite(Ctx & c)
   if (!c.a.bad.empty()) {
     c.a.message += fmt(L("; not writable: %s", "; nicht beschreibbar: %s"), size_str(range_bytes(c.a.bad)).c_str());
     for (size_t i = 0; i < c.a.bad.size(); i++) {
-      if (i == 20) { c.a.log.push_back(fmt(L("... and %zu more places", "... und %zu weitere Stellen"), c.a.bad.size() - i)); break; }
+      if (i == 100) { c.a.log.push_back(fmt(L("... and %zu more places", "... und %zu weitere Stellen"), c.a.bad.size() - i)); break; }
       c.a.log.push_back(L("not writable: ", "nicht beschreibbar: ") + where(c.a.bad[i].off, c.a.bad[i].len));
     }
   }

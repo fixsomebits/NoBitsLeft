@@ -431,6 +431,7 @@ fact.reallocated=settori sostituiti: {1}
 fact.pending=settori in attesa: {1}
 fact.uncorrectable=settori non correggibili: {1}
 fact.media_errors=errori del supporto: {1}
+confirm.asked=Stato non ancora noto, perché l'unità non ha ancora risposto: {1}.
 confirm.sick=In cattiva salute: {1}. La cancellazione può fallire o tralasciare dei punti. È comunque possibile.
 menu.database=Aggiorna il &database delle unità
 menu.auto_database=Aggiorna automaticamente il &database delle unità

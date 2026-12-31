@@ -431,6 +431,7 @@ fact.reallocated=secteurs remplacés : {1}
 fact.pending=secteurs en attente : {1}
 fact.uncorrectable=secteurs non corrigibles : {1}
 fact.media_errors=erreurs de support : {1}
+confirm.asked=État pas encore connu, car le disque n'a pas encore répondu : {1}.
 confirm.sick=En mauvais état : {1}. L'effacement peut échouer ou laisser des zones de côté. Il reste possible.
 menu.database=Mettre à jour la &base de données des disques
 menu.auto_database=Mettre à jour la &base de données des disques automatiquement

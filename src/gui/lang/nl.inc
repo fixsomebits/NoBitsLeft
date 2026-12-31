@@ -431,6 +431,7 @@ fact.reallocated=vervangen sectoren: {1}
 fact.pending=wachtende sectoren: {1}
 fact.uncorrectable=niet-corrigeerbare sectoren: {1}
 fact.media_errors=mediafouten: {1}
+confirm.asked=Toestand nog niet bekend, omdat de schijf nog niet heeft geantwoord: {1}.
 confirm.sick=In slechte toestand: {1}. Wissen kan mislukken of plekken overslaan. Het kan toch worden gedaan.
 menu.database=Schijf&database bijwerken
 menu.auto_database=Schijf&database automatisch bijwerken

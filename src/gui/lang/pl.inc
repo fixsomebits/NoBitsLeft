@@ -431,6 +431,7 @@ fact.reallocated=zastąpione sektory: {1}
 fact.pending=oczekujące sektory: {1}
 fact.uncorrectable=sektory niemożliwe do naprawienia: {1}
 fact.media_errors=błędy nośnika: {1}
+confirm.asked=Stan jeszcze nieznany, ponieważ dysk dotąd nie odpowiedział: {1}.
 confirm.sick=W złej kondycji: {1}. Kasowanie może się nie udać lub pominąć niektóre miejsca. Mimo to jest możliwe.
 menu.database=Zaktualizuj &bazę danych dysków
 menu.auto_database=Automatycznie aktualizuj &bazę danych dysków

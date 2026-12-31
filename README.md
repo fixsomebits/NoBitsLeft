@@ -102,7 +102,7 @@ completed.
 
 Exit codes: 0 erased (or `check`: no data found; `scan`: no errors), 1 not erased (or data
 or errors found), 2 wrong call, 3 drive not found (also: ambiguous drive), 4 refused or
-cancelled, 5 not run as administrator or root. The exit code does not depend on the
+cancelled, 5 not run as administrator or root. `update-database`: 0 updated or up to date, 1 failed. The exit code does not depend on the
 report: if it cannot be written, a message is shown and the code stays as it is.
 
 Verification levels: `quick` reads the first and last MiB and 16 positions,
@@ -137,10 +137,10 @@ quick format an SSD reports deleted areas as empty (TRIM) although the data may 
 chips. Hard disks that know TRIM (many with SMR), RAID volumes and virtual disks count as unknown. On the command line it is off unless given.
 
 Broken sectors: a place that cannot be written is tried again in smaller pieces and then skipped, and
-the rest of the drive is overwritten. The report lists these places (to 4 KiB). They may still hold old data, so
+the rest of the drive is overwritten. The report lists the first 100 of these places (narrowed down to 4 KiB where possible). They may still hold old data, so
 the result stays "not erased", also if everything else is empty: decide yourself whether that is
 enough, or destroy the drive. If nothing can be written any more (e.g. write protection, drive
-unplugged), overwriting stops.
+unplugged), overwriting stops; near the end of the drive, the rest is listed as not writable instead.
 
 Test data: if no data is found before erasing, the verification proves nothing,
 because an ignored erase command looks just the same. So NoBitsLeft then writes
@@ -155,7 +155,8 @@ Health: `list`, `info`, the GUI and the reports show what a drive says about its
 
 - **bad:** the drive reports that it is failing, a value has reached its limit, a critical warning
   (NVMe), or the last self-test found a defect
-- **caution:** reallocated, pending or uncorrectable sectors, media errors, 90 % of the life time used up, too hot
+- **caution:** reallocated, pending or uncorrectable sectors, media errors, 90 % of the life time used up, too hot,
+  or a value that was at its limit in the past
 - **unknown:** the drive does not say, or an adapter or driver does not pass it on
 
 This is only a hint. It never changes how or whether a drive is erased, nor the result. After erasing, the report

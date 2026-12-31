@@ -748,7 +748,7 @@ static std::vector<Drive> all_drives(int fresh)
   for (const auto & n : drive_names()) {
     Drive d;
     const int num = dev_number("/sys/block/" + n);
-    if (num != fresh && is_working(num, &d)) { r.push_back(d); continue; }
+    if (num != fresh && leave_alone(num, &d)) { r.push_back(d); continue; }
     if (!read_drive(n, d)) continue;
     add_volumes(d, u);
     r.push_back(d);

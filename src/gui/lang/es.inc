@@ -431,6 +431,7 @@ fact.reallocated=sectores reasignados: {1}
 fact.pending=sectores pendientes: {1}
 fact.uncorrectable=sectores incorregibles: {1}
 fact.media_errors=errores del medio: {1}
+confirm.asked=Estado aún desconocido, porque la unidad todavía no ha respondido: {1}.
 confirm.sick=En mal estado: {1}. El borrado puede fallar u omitir zonas. Aun así es posible.
 menu.database=Actualizar la &base de datos de unidades
 menu.auto_database=Actualizar la &base de datos de unidades automáticamente

@@ -431,6 +431,7 @@ fact.reallocated=ersatta sektorer: {1}
 fact.pending=väntande sektorer: {1}
 fact.uncorrectable=sektorer som inte kan rättas: {1}
 fact.media_errors=mediefel: {1}
+confirm.asked=Skicket är ännu inte känt, eftersom enheten inte har svarat än: {1}.
 confirm.sick=I dåligt skick: {1}. Raderingen kan misslyckas eller hoppa över ställen. Den går ändå att göra.
 menu.database=Uppdatera enhets&databasen
 menu.auto_database=Uppdatera enhets&databasen automatiskt
